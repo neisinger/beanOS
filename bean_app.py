@@ -1918,7 +1918,7 @@ def draw_statistics_view():
         start_text = "seit --.--.----"
     display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 2, 2)
 
-    titles = ("Gesamt", "Wochentage", "Bohnen", "Lernen")
+    titles = ("Gesamt", "Wochentage", "Bohnen", "beanAI")
     display.text(titles[statistics_page], 10, 2)
 
     display.set_pen(0)
@@ -1935,40 +1935,22 @@ def draw_statistics_view():
             average = total / len(values) if len(values) > 0 else 0
             window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
             display.text(window_name, 8, 25, scale=1)
-            display.text(f"ca. {average:.1f} Getraenke/Tag".replace('Getraenke', 'Getrank'), 8, 43, scale=2)
+            display.text(f"ca. {average:.1f} Getränke/Tag", 8, 43, scale=2)
             display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 68, scale=1)
 
-            if statistics_window in (7, 30) and len(values) == statistics_window:
-                prior_start = cache["today_ordinal"] - 2 * statistics_window
-                prior_end = cache["today_ordinal"] - statistics_window
-                if cache["first_date"]:
-                    first_ord = date_to_ordinal(cache["first_date"])
-                    if first_ord is not None and prior_start >= first_ord:
-                        prior = []
-                        ord_value = prior_start
-                        while ord_value < prior_end:
-                            prior.append(cache["day_totals"].get(ordinal_to_date(ord_value), 0))
-                            ord_value += 1
-                        prior_avg = sum(prior) / len(prior)
-                        diff = round_one(average - prior_avg)
-                        if diff == 0.0:
-                            trend = "unveraendert".replace('aendert', 'aendert')
-                        else:
-                            trend = ("+" if diff > 0 else "") + str(diff).replace('.', ',') + "/Tag"
-                        display.text(trend, 8, 89, scale=1)
+            espresso = 0
+            cappuccino = 0
+            start_ord = cache["today_ordinal"] - len(values)
+            for date_str, espresso_value, cappuccino_value, other_values in get_log_cache()["day_entries"]:
+                ord_value = date_to_ordinal(date_str)
+                if ord_value is not None and start_ord <= ord_value < cache["today_ordinal"]:
+                    espresso += espresso_value
+                    cappuccino += cappuccino_value
 
-            if statistics_window == 7:
-                espresso = 0
-                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
-                    date_str = ordinal_to_date(ord_value)
-                    for entry in get_log_cache()["day_entries"]:
-                        if entry[0] == date_str:
-                            day_total = entry[1] + entry[2] + sum(entry[3])
-                            if day_total > 0:
-                                espresso += entry[1]
-                            break
-                espresso_share = 100 * espresso / total if total > 0 else 0
-                display.text("Espresso-Anteil: " + (str(round_one(espresso_share)) + " %" if total > 0 else "-"), 8, 109, scale=1)
+            espresso_per_day = espresso / len(values) if len(values) > 0 else 0
+            cappuccino_per_day = cappuccino / len(values) if len(values) > 0 else 0
+            display.text("Espresso: " + str(espresso) + " (" + str(round_one(espresso_per_day)).replace('.', ',') + "/Tag)", 8, 89, scale=1)
+            display.text("Cappuccino: " + str(cappuccino) + " (" + str(round_one(cappuccino_per_day)).replace('.', ',') + "/Tag)", 8, 109, scale=1)
 
     elif statistics_page == 1:
         if not values:
@@ -1998,7 +1980,7 @@ def draw_statistics_view():
             if statistics_window == 7 or len(values) >= 28:
                 max_value = max(bars)
                 if max_value <= 0:
-                    display.text("Keine Getraenke im Zeitraum".replace('aenke', 'aenke'), 8, 28, scale=1)
+                    display.text("Keine Getränke im Zeitraum", 8, 28, scale=1)
                 maxima = [i for i, value in enumerate(bars) if value == max_value and max_value > 0]
                 day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
                 if len(maxima) == 1:
@@ -2016,7 +1998,10 @@ def draw_statistics_view():
                         display.rectangle(x, 100 - height, 24, height)
                         display.text(day_names[i], x + 4, 104, scale=1)
                         if len(maxima) == 1 and maxima[0] == i:
-                            display.text(str(round(value, 1)).replace('.', ','), x + 2, 82 - height, scale=1)
+                            value_text = str(round(value, 1)).replace('.', ',')
+                            value_width = display.measure_text(value_text, 1)
+                            value_x = x + ((24 - value_width) // 2)
+                            display.text(value_text, value_x, 82 - height, scale=1)
 
     elif statistics_page == 2:
         pack_starts = cache["pack_starts"]
@@ -2027,7 +2012,7 @@ def draw_statistics_view():
             twelve_month_grams = sum(size for ord_value, date_str, size in pack_starts if ord_value >= today_ord - 365)
             display.text("ca. " + str(round(twelve_month_grams / 1000.0, 1)).replace('.', ',') + " kg", 8, 40, scale=2)
             if today_ord - pack_starts[0][0] < 365:
-                display.text("seit Start", 170, 40, scale=1)
+                display.text("seit Start", 170, 38, scale=1)
         else:
             display.text("Bohnen/Jahr: noch offen", 8, 30, scale=1)
 
@@ -2039,28 +2024,28 @@ def draw_statistics_view():
             if grams_values:
                 grams_per_drink = sum(grams_values) / len(grams_values)
                 count_label = " (" + str(len(samples)) + " Pack.)"
-                display.text("ca. " + str(round(grams_per_drink, 1)).replace('.', ',') + " g/Getraenk".replace('aenk', 'ank') + count_label, 8, 62, scale=1)
+                display.text("ca. " + str(round(grams_per_drink, 1)).replace('.', ',') + " g/Getränk" + count_label, 8, 58, scale=1)
             hold_days = sum(durations) / len(durations) if durations else 0
-            display.text("Packung ca. " + str(round(hold_days, 1)).replace('.', ',') + " Tage", 8, 82, scale=1)
+            display.text("Packung ca. " + str(round(hold_days, 1)).replace('.', ',') + " Tage", 8, 76, scale=1)
         else:
-            display.text("g/Getraenk: noch offen", 8, 62, scale=1)
-            display.text("Packung laeuft noch".replace('ae', 'ae'), 8, 82, scale=1)
+            display.text("g/Getränk: noch offen", 8, 58, scale=1)
+            display.text("Packung läuft noch", 8, 76, scale=1)
 
         if pack_starts:
-            display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 104, scale=1)
+            display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 94, scale=1)
             if completed:
-                display.text("[Schaetzung] Prognose ab 1. Packung".replace('ae', 'ae'), 8, 122, scale=1)
+                display.text("[Schätzung] Prognose ab 1. Packung", 8, 116, scale=1)
             else:
-                display.text("Prognose ab 1. Packung", 8, 122, scale=1)
+                display.text("Prognose ab 1. Packung", 8, 116, scale=1)
         else:
             display.text("Packung seit -", 8, 104, scale=1)
 
     else:
         score, label, detail = get_learning_status(cache)
-        display.text("KI-Lernstand", 8, 28, scale=2)
-        display.text(detail, 8, 58, scale=1)
-        display.text("Bewertung: " + str(score) + "%", 8, 78, scale=2)
-        display.text(label, 8, 100, scale=2)
+        display.text("beanAI", 8, 28, scale=2)
+        display.text(detail, 8, 54, scale=1)
+        display.text("Bewertung: " + str(score) + "%", 8, 72, scale=2)
+        display.text(label, 8, 94, scale=2)
         display.text("Basis: Tage + Wochentage", 8, 118, scale=1)
 
     if statistics_page in (0, 1):
