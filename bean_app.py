@@ -642,7 +642,7 @@ maintenance_history_scroll = 0            # Scroll offset for maintenance histor
 # Achievement menu navigation
 achievement_selected = 0                   # Currently selected achievement
 
-# Statistics page navigation: 0 Gesamt, 1 Wochentage, 2 Bohnen, 3 Lernen
+# Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen, 3-5 beanAI
 statistics_page = 3
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
 statistics_refresh_count = 0
@@ -1869,7 +1869,7 @@ def get_learning_status(cache):
     day_totals = cache["day_totals"]
 
     if tracking_days <= 0:
-        return 0, "Keine Daten", "Noch kein Profil"
+        return 0, "Keine Daten", "Noch kein Profil", 0, 0, 0
 
     tracked_values = []
     weekday_has_data = [False] * 7
@@ -1901,21 +1901,22 @@ def get_learning_status(cache):
 
     target_weekday = (weekday_of_date(ordinal_to_date(cache["today_ordinal"])) + 1) % 7
     matching_values = []
-    for ord_value in range(cache["today_ordinal"] - 28, cache["today_ordinal"]):
+    for ord_value in range(cache["today_ordinal"] - 56, cache["today_ordinal"]):
         date_str = ordinal_to_date(ord_value)
         if weekday_of_date(date_str) == target_weekday:
-            value = day_totals.get(date_str, 0)
-            matching_values.append(value)
+            matching_values.append(day_totals.get(date_str, 0))
 
-    prediction = 0
-    if matching_values:
-        prediction = sum(matching_values) / len(matching_values)
+    used_matches = [value for value in matching_values if value > 0]
+    prediction = sum(used_matches) / len(used_matches) if used_matches else 0
 
     confidence = 0
-    if len(matching_values) >= 4:
-        confidence = min(95, 40 + len(matching_values) * 10)
-    elif len(matching_values) >= 2:
-        confidence = 30 + len(matching_values) * 10
+    if len(used_matches) >= 4:
+        average = sum(used_matches) / len(used_matches)
+        spread = sum(abs(value - average) for value in used_matches) / len(used_matches)
+        consistency = 100 if average <= 0 else max(0, 100 - int(spread * 100 / average))
+        confidence = min(95, 45 + len(used_matches) * 7 + consistency // 10)
+    elif len(used_matches) >= 2:
+        confidence = 30 + len(used_matches) * 10
 
     return score, label, detail, prediction, confidence, target_weekday
 
@@ -2068,12 +2069,13 @@ def draw_statistics_view():
 
         if statistics_page == 3:
             level = min(1 + score // 20, 5)
-            display.text("STATUS", 8, 26, scale=2)
-            display.text(detail, 8, 48, scale=1)
-            display.text("LEVEL " + str(level), 8, 64, scale=2)
+            display.text("beanAI STATUS", 8, 26, scale=2)
+            display.text(label, 8, 48, scale=1)
+            display.text(detail, 8, 64, scale=1)
+            display.text("LEVEL " + str(level) + " / 5", 8, 82, scale=2)
 
             bar_x = 8
-            bar_y = 86
+            bar_y = 104
             bar_width = 280
             bar_height = 10
             display.rectangle(bar_x, bar_y, bar_width, bar_height)
@@ -2084,23 +2086,37 @@ def draw_statistics_view():
             if fill_width > 0:
                 display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
 
-            display.text(label, 8, 100, scale=2)
+            display.text(str(score) + "% Profilstaerke", 8, 118, scale=1)
 
         elif statistics_page == 4:
             day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
-            display.text("VORHERSAGE", 8, 30, scale=2)
-            display.text(day_names[target_weekday] + " - naechster Tag", 8, 58, scale=1)
+            display.text("VORHERSAGE", 8, 26, scale=2)
+            display.text("Naechster Tag: " + day_names[target_weekday], 8, 48, scale=1)
             if confidence >= 30:
-                display.text(str(round_one(prediction)).replace('.', ',') + " Kaffees", 8, 78, scale=3)
+                display.text(str(round_one(prediction)).replace('.', ',') + " Kaffees", 8, 68, scale=3)
+                display.text("auf Basis gleicher Tage", 8, 94, scale=1)
                 display.text(str(confidence) + "% Sicherheit", 8, 112, scale=1)
             else:
-                display.text("Noch beobachten", 8, 78, scale=2)
+                display.text("Noch zu wenig", 8, 68, scale=2)
+                display.text("Mind. 2 gleiche Tage", 8, 94, scale=1)
+                display.text("0% Sicherheit", 8, 112, scale=1)
 
         else:
-            display.text("DATENBASIS", 8, 30, scale=2)
-            display.text(detail, 8, 58, scale=1)
-            display.text("Abdeckung: " + str(min(score, 100)) + "%", 8, 82, scale=2)
-            display.text("Tage + Wochentage", 8, 112, scale=1)
+            used_days = len([value for value in cache["day_totals"].values() if value > 0])
+            weekday_days = [False] * 7
+            for ord_value in range(cache["today_ordinal"] - cache["tracking_days"], cache["today_ordinal"]):
+                date_str = ordinal_to_date(ord_value)
+                if cache["day_totals"].get(date_str, 0) > 0:
+                    weekday = weekday_of_date(date_str)
+                    if 0 <= weekday < 7:
+                        weekday_days[weekday] = True
+            weekday_covered = len([used for used in weekday_days if used])
+
+            display.text("DATENBASIS", 8, 26, scale=2)
+            display.text(detail, 8, 48, scale=1)
+            display.text("davon mit Kaffee: " + str(used_days), 8, 66, scale=1)
+            display.text("Abdeckung: " + str(min(score, 100)) + "%", 8, 86, scale=2)
+            display.text(str(weekday_covered) + " von 7 Wochentagen", 8, 112, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
@@ -3109,22 +3125,25 @@ def button_pressed(pin):
             anti_ghosting_full_refresh()
             return
         if display.pressed(BUTTON_UP):
-            statistics_page = (statistics_page - 1) % 4
+            statistics_page = (statistics_page - 1) % 6
             update_display(True)
             return
         if display.pressed(BUTTON_DOWN):
-            statistics_page = (statistics_page + 1) % 4
+            statistics_page = (statistics_page + 1) % 6
             update_display(True)
             return
         if statistics_page in (0, 1):
             if display.pressed(BUTTON_A):
                 if statistics_window == 7:
-                    statistics_window = 30
-                elif statistics_window == 30:
                     statistics_window = 0
-                else:
+                elif statistics_window == 30:
                     statistics_window = 7
-                build_statistics_cache()
+                else:
+                    statistics_window = 30
+                try:
+                    build_statistics_cache()
+                except Exception:
+                    statistics_window = 7
                 update_display(True)
                 return
             if display.pressed(BUTTON_B):
@@ -3134,7 +3153,10 @@ def button_pressed(pin):
                     statistics_window = 0
                 else:
                     statistics_window = 7
-                build_statistics_cache()
+                try:
+                    build_statistics_cache()
+                except Exception:
+                    statistics_window = 7
                 update_display(True)
                 return
         elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):

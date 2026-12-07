@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="296" height="128" viewBox="0 0 296 128" xmlns="http://www.w3.org/2000/svg">
+<rect width="296" height="128" fill="white"/>
+<rect x="0" y="0" width="296" height="20" fill="black"/>
+<text x="10" y="14" font-family="monospace" font-size="8" fill="white" text-anchor="start">beanAI</text><text x="240" y="14" font-family="monospace" font-size="8" fill="white" text-anchor="start">07.12.2026</text><rect x="0" y="20" width="296" height="108" fill="white"/>
+<text x="8" y="40" font-family="monospace" font-size="14" fill="black" text-anchor="start">DATENBASIS</text><text x="8" y="62" font-family="monospace" font-size="8" fill="black" text-anchor="start">84 Tage erfasst</text><text x="8" y="86" font-family="monospace" font-size="14" fill="black" text-anchor="start">Abdeckung: 82%</text><text x="8" y="116" font-family="monospace" font-size="8" fill="black" text-anchor="start">Tage + Wochentage</text></svg>

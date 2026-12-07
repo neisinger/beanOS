@@ -16,6 +16,8 @@ try:
     boot_paths = (
         "/images/bootscreen_296x128.bin",
         "images/bootscreen_296x128.bin",
+        "/images/pixelart/bootscreen_296x128.bin",
+        "images/pixelart/bootscreen_296x128.bin",
     )
     try:
         boot_file = None

@@ -6,7 +6,7 @@
 [![MicroPython](https://img.shields.io/badge/MicroPython-RP2040-green.svg)](https://micropython.org/)
 [![Hardware](https://img.shields.io/badge/Hardware-Badger2040-orange.svg)](https://shop.pimoroni.com/products/badger-2040)
 
-![beanOS auf dem Badger2040](images/beanOS_screen-1.jpg)
+![beanOS Hauptbildschirm](images/main_screen.svg)
 
 ## 📋 TL;DR
 
@@ -81,9 +81,9 @@ beanOS läuft auf dem Pimoroni Badger2040 - einem kompakten E-Ink Display mit ph
 
 <table>
 <tr>
-<td width="33%"><img src="images/beanOS_screen-1.jpg" alt="Hauptbildschirm auf dem Gerät"/></td>
-<td width="33%"><img src="images/beanOS_screen-2.jpg" alt="Menü-Navigation"/></td>
-<td width="33%"><img src="images/beanOS_screen-3.jpg" alt="Achievements-Anzeige"/></td>
+<td width="33%"><img src="images/main_screen.svg" alt="Hauptbildschirm"/></td>
+<td width="33%"><img src="images/main_menu.svg" alt="Menü-Navigation"/></td>
+<td width="33%"><img src="images/achievements_menu.svg" alt="Achievements-Anzeige"/></td>
 </tr>
 <tr>
 <td align="center"><em>Hauptbildschirm mit täglichen Zählern</em></td>
@@ -91,9 +91,9 @@ beanOS läuft auf dem Pimoroni Badger2040 - einem kompakten E-Ink Display mit ph
 <td align="center"><em>Achievement-Übersicht</em></td>
 </tr>
 <tr>
-<td width="33%"><img src="images/beanOS_screen-4.jpg" alt="Statistiken"/></td>
-<td width="33%"><img src="images/beanOS_screen-5.jpg" alt="Bean Pack Tracking"/></td>
-<td width="33%"><img src="images/beanOS_screen-6.jpg" alt="Wartungshistorie"/></td>
+<td width="33%"><img src="images/statistics_view.svg" alt="Statistiken"/></td>
+<td width="33%"><img src="images/bean_pack_menu.svg" alt="Bean Pack Tracking"/></td>
+<td width="33%"><img src="images/maintenance_menu.svg" alt="Wartungshistorie"/></td>
 </tr>
 <tr>
 <td align="center"><em>Detaillierte Statistiken</em></td>
@@ -153,15 +153,37 @@ Alle Screenshots zeigen das exakte Seitenverhältnis des Badger2040 E-Ink Displa
 
 #### Statistiken
 
-**Gesamtstatistik**
-![Statistiken](images/statistics_view.svg)
+**Getränke**
+![Getränke-Statistik](images/statistics_view.svg)
 
-*Detaillierte Verbrauchsstatistiken mit Tages-Durchschnittswerten für Espresso, Cappuccino und andere Getränke.*
+*Verbrauch im gewählten Zeitraum mit Tages-Durchschnitt und Aufteilung nach Espresso und Cappuccino.*
 
-**Bohnenstatistik**
+**Wochentage**
+![Wochentage-Statistik](images/weekday_statistics.svg)
+
+*Durchschnittlicher Getränkeverbrauch nach Wochentag; bei ausreichend Daten werden Balken und Spitzentage angezeigt.*
+
+**Bohnen**
 ![Bohnenstatistik](images/bean_statistics_view.svg)
 
-*Bohnenverbrauchsanalyse mit Packungsgröße, Tage pro Packung, Gramm pro Tag und Gesamtverbrauch.*
+*Bohnenverbrauch, geschätzter Jahresbedarf und Verbrauch pro Getränk auf Basis angebrochener Packungen.*
+
+**beanAI**
+
+<table>
+<tr>
+<td width="33%"><img src="images/beanai_status.svg" alt="beanAI Status"/></td>
+<td width="33%"><img src="images/beanai_prediction.svg" alt="beanAI Vorhersage"/></td>
+<td width="33%"><img src="images/beanai_data.svg" alt="beanAI Datenbasis"/></td>
+</tr>
+<tr>
+<td align="center"><em>Status und Datenqualität</em></td>
+<td align="center"><em>Vorhersage für den nächsten Tag</em></td>
+<td align="center"><em>Erfasste Tage und Abdeckung</em></td>
+</tr>
+</table>
+
+*Die Vorhersage basiert auf der bisherigen Tagesreihe und den Wochentagsmustern; bei wenig Daten wird sie mit geringerer Sicherheit dargestellt.*
 
 #### Achievement-Menü
 ![Achievements](images/achievements_menu.svg)
@@ -1416,7 +1438,7 @@ Für eine vollständige Version-History, siehe [Changelog](#-changelog) oben.
 </p>
 
 <p align="center">
-  <img src="images/beanOS_screen-1.jpg" width="400" alt="beanOS"/>
+  <img src="images/main_screen.svg" width="592" alt="beanOS Hauptbildschirm"/>
 </p>
 
 <p align="center">
