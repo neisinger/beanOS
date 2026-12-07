@@ -2029,7 +2029,7 @@ def draw_statistics_view():
         display.set_pen(15)
         display.rectangle(0, 118, WIDTH, 10)
         display.set_pen(0)
-        labels = (("A 7T", 7), ("B 30T", 30), ("C Ges", 0))
+        labels = (("A <", None), ("B >", None), ("C Zurück", None))
         x_positions = (8, 100, 196)
         for i, (label, window) in enumerate(labels):
             if statistics_window == window:
@@ -3036,27 +3036,23 @@ def button_pressed(pin):
         if statistics_page in (0, 1):
             if display.pressed(BUTTON_A):
                 if statistics_window == 7:
-                    anti_ghosting_full_refresh()
+                    statistics_window = 30
+                elif statistics_window == 30:
+                    statistics_window = 0
                 else:
                     statistics_window = 7
-                    build_statistics_cache()
-                    update_display(True)
+                build_statistics_cache()
+                update_display(True)
                 return
             if display.pressed(BUTTON_B):
-                if statistics_window == 30:
-                    anti_ghosting_full_refresh()
+                if statistics_window == 7:
+                    statistics_window = 0
+                elif statistics_window == 30:
+                    statistics_window = 7
                 else:
                     statistics_window = 30
-                    build_statistics_cache()
-                    update_display(True)
-                return
-            if display.pressed(BUTTON_C):
-                if statistics_window == 0:
-                    anti_ghosting_full_refresh()
-                else:
-                    statistics_window = 0
-                    build_statistics_cache()
-                    update_display(True)
+                build_statistics_cache()
+                update_display(True)
                 return
         elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
             anti_ghosting_full_refresh()
@@ -3365,6 +3361,10 @@ debug("Counters initialized")
 led.value(1)
 gc.collect()
 try:
+    update_display(True)
+except MemoryError:
+    gc.collect()
+    print("MemoryError in: startup_screen")
     display.set_update_speed(badger2040.UPDATE_NORMAL)
     display.set_pen(15)
     display.clear()
@@ -3374,9 +3374,6 @@ try:
     display.text("beanOS", 10, 2)
     display.set_pen(0)
     display.update()
-except MemoryError:
-    gc.collect()
-    print("MemoryError in: startup_screen")
 gc.collect()
 last_interaction_time = time.time()
 debounce_time = 0.1
