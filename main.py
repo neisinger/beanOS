@@ -13,8 +13,21 @@ try:
     display.clear()
 
     boot_drawn = False
+    boot_paths = (
+        "/images/bootscreen_296x128.bin",
+        "images/bootscreen_296x128.bin",
+    )
     try:
-        with open("/images/pixelart/bootscreen_296x128.bin", "rb") as boot_file:
+        boot_file = None
+        for boot_path in boot_paths:
+            try:
+                boot_file = open(boot_path, "rb")
+                break
+            except Exception:
+                pass
+        if boot_file is None:
+            raise OSError
+        with boot_file as boot_file:
             for row in range(128):
                 row_bytes = boot_file.read(37)
                 if len(row_bytes) < 37:
