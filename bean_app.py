@@ -1926,6 +1926,115 @@ def base_drink_prediction(target_ord, values):
     return None
 
 
+RIDGE_FEATURE_COUNT = 11
+RIDGE_LAMBDA = 1.0
+
+
+def drink_features(target_ord, values):
+    weekday_index = weekday_of_date(ordinal_to_date(target_ord))
+    lag2 = values.get(target_ord - 2)
+    lag7 = values.get(target_ord - 7)
+
+    mean_values = []
+    for ord_value in range(target_ord - 8, target_ord - 2 + 1):
+        if ord_value in values:
+            mean_values.append(values[ord_value])
+
+    if lag2 is None or lag7 is None or len(mean_values) < 4:
+        return None
+
+    mean_value = sum(mean_values) / len(mean_values)
+    features = [1.0] * RIDGE_FEATURE_COUNT
+    features[0] = 1.0
+    for i in range(7):
+        features[i + 1] = 1.0 if i == weekday_index else 0.0
+    features[8] = lag2 / 10.0
+    features[9] = lag7 / 10.0
+    features[10] = mean_value / 10.0
+    return features
+
+
+def count_ridge_examples(values, end_ord):
+    count = 0
+    for target_ord in range(end_ord - 167, end_ord + 1):
+        if target_ord not in values:
+            continue
+        if drink_features(target_ord, values) is not None:
+            count += 1
+    return count
+
+
+def ridge_solve(values, end_ord):
+    xtx = [0.0] * (RIDGE_FEATURE_COUNT * RIDGE_FEATURE_COUNT)
+    xty = [0.0] * RIDGE_FEATURE_COUNT
+
+    example_count = 0
+    for target_ord in range(end_ord - 167, end_ord + 1):
+        if target_ord not in values:
+            continue
+        features = drink_features(target_ord, values)
+        if features is None:
+            continue
+
+        target_value = values[target_ord]
+        example_count += 1
+        for i in range(RIDGE_FEATURE_COUNT):
+            xty[i] += features[i] * target_value
+            for j in range(RIDGE_FEATURE_COUNT):
+                xtx[i * RIDGE_FEATURE_COUNT + j] += features[i] * features[j]
+
+    if example_count < 42:
+        return None, example_count
+
+    for i in range(1, RIDGE_FEATURE_COUNT):
+        xtx[i * RIDGE_FEATURE_COUNT + i] += RIDGE_LAMBDA
+
+    lower = [0.0] * (RIDGE_FEATURE_COUNT * RIDGE_FEATURE_COUNT)
+    for i in range(RIDGE_FEATURE_COUNT):
+        for j in range(i + 1):
+            subtotal = xtx[i * RIDGE_FEATURE_COUNT + j]
+            for k in range(j):
+                subtotal -= lower[i * RIDGE_FEATURE_COUNT + k] * lower[j * RIDGE_FEATURE_COUNT + k]
+            if i == j:
+                if subtotal <= 1e-8:
+                    return None, example_count
+                lower[i * RIDGE_FEATURE_COUNT + j] = math.sqrt(subtotal)
+            else:
+                lower[i * RIDGE_FEATURE_COUNT + j] = subtotal / lower[j * RIDGE_FEATURE_COUNT + j]
+
+    forward = [0.0] * RIDGE_FEATURE_COUNT
+    for i in range(RIDGE_FEATURE_COUNT):
+        subtotal = xty[i]
+        for j in range(i):
+            subtotal -= lower[i * RIDGE_FEATURE_COUNT + j] * forward[j]
+        forward[i] = subtotal / lower[i * RIDGE_FEATURE_COUNT + i]
+
+    weights = [0.0] * RIDGE_FEATURE_COUNT
+    for i in range(RIDGE_FEATURE_COUNT - 1, -1, -1):
+        subtotal = forward[i]
+        for j in range(i + 1, RIDGE_FEATURE_COUNT):
+            subtotal -= lower[j * RIDGE_FEATURE_COUNT + i] * weights[j]
+        weights[i] = subtotal / lower[i * RIDGE_FEATURE_COUNT + i]
+
+    return weights, example_count
+
+
+def ridge_prediction(weights, target_ord, values, base_prediction):
+    features = drink_features(target_ord, values)
+    if features is None:
+        return None
+    if weights is None:
+        return base_prediction
+
+    result = 0.0
+    for i in range(RIDGE_FEATURE_COUNT):
+        result += weights[i] * features[i]
+    result = max(0.0, result)
+    if result - int(result) >= 0.5:
+        return int(result) + 1
+    return int(result)
+
+
 def get_learning_status(cache):
     tracking_days = cache["tracking_days"]
     target_ord = cache["today_ordinal"]
@@ -1955,6 +2064,50 @@ def get_learning_status(cache):
         backtest_count += 1
 
     base_mae = mae_sum / backtest_count if backtest_count else None
+
+    test_start = target_ord - 28
+    test_weights, test_training_count = ridge_solve(values, test_start - 2)
+
+    ridge_mae_sum = 0
+    ridge_common_count = 0
+    if test_weights is not None:
+        for test_ord in range(test_start, target_ord):
+            actual = values.get(test_ord)
+            if actual is None:
+                continue
+            base = base_drink_prediction(test_ord, values)
+            model = ridge_prediction(test_weights, test_ord, values, base)
+            if base is None or model is None:
+                continue
+            ridge_mae_sum += abs(model - actual)
+            ridge_common_count += 1
+
+    model_mae = ridge_mae_sum / ridge_common_count if ridge_common_count else None
+
+    full_weights = None
+    full_training_count = 0
+    model_released = False
+    if test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
+        if model_mae <= base_mae * 0.90:
+            full_weights, full_training_count = ridge_solve(values, target_ord - 1)
+            if full_weights is not None and full_training_count >= 42:
+                model_released = True
+
+    if model_released:
+        base_for_tomorrow = base_drink_prediction(target_ord + 1, values)
+        prediction = ridge_prediction(full_weights, target_ord + 1, values, base_for_tomorrow)
+        if prediction is None:
+            prediction = base_for_tomorrow
+        method = "Modell"
+    else:
+        prediction = base_drink_prediction(target_ord + 1, values)
+        if prediction is None:
+            method = "Zu wenig Daten"
+        elif test_training_count < 42:
+            method = "Training läuft"
+        else:
+            method = "Einfache Schätzung"
+
     quality_score = max(0, 100 - int(base_mae * 12)) if base_mae is not None else 0
     score = (history_score * 35 + coverage * 20 + weekday_score * 15 + quality_score * 30) // 100
 
@@ -1970,10 +2123,8 @@ def get_learning_status(cache):
     detail = str(tracking_days) + " Tage erfasst"
     tomorrow = target_ord + 1
     target_weekday = weekday_of_date(ordinal_to_date(tomorrow))
-    prediction = base_drink_prediction(tomorrow, values)
-    method = "Einfache Schätzung" if prediction is not None else "Zu wenig Daten"
 
-    return score, label, detail, prediction, base_mae, backtest_count, target_weekday, method
+    return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method
 
 
 def get_learning_status_legacy(cache):
@@ -2300,7 +2451,7 @@ def draw_statistics_view():
             display.text("Packung seit -", 8, 104, scale=1)
 
     elif statistics_page in (3, 4, 5):
-        score, label, detail, prediction, base_mae, backtest_count, target_weekday, method = get_learning_status(cache)
+        score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method = get_learning_status(cache)
         display.set_pen(0)
 
         if statistics_page == 3:
@@ -2333,7 +2484,10 @@ def draw_statistics_view():
                 display.text(str(prediction) + " Kaffees", 8, 68, scale=3)
                 display.text(method, 8, 94, scale=1)
                 if base_mae is not None:
-                    mae_text = str(round_one(base_mae)).replace('.', ',')
+                    if method == "Modell" and model_mae is not None:
+                        mae_text = str(round_one(model_mae)).replace('.', ',')
+                    else:
+                        mae_text = str(round_one(base_mae)).replace('.', ',')
                     display.text("Ø Fehler im Rücktest: " + mae_text + " | " + str(backtest_count) + " Tage", 8, 112, scale=1)
                 else:
                     display.text("Vergleiche: 0 Tage", 8, 112, scale=1)
