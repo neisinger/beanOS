@@ -1864,6 +1864,43 @@ def get_statistics_window_values(cache):
     return cache["window_all"]
 
 
+def get_learning_status(cache):
+    tracking_days = cache["tracking_days"]
+    day_totals = cache["day_totals"]
+
+    if tracking_days <= 0:
+        return 0, "Keine Daten", "Noch kein Profil"
+
+    tracked_values = []
+    weekday_has_data = [False] * 7
+    for ord_value in range(cache["today_ordinal"] - tracking_days, cache["today_ordinal"]):
+        date_str = ordinal_to_date(ord_value)
+        value = day_totals.get(date_str, 0)
+        tracked_values.append(value)
+        if value > 0:
+            weekday = weekday_of_date(date_str)
+            if 0 <= weekday < 7:
+                weekday_has_data[weekday] = True
+
+    used_days = len([value for value in tracked_values if value > 0])
+    coverage = used_days * 100 // len(tracked_values) if tracked_values else 0
+    history_score = min(tracking_days * 100 // 56, 100)
+    weekday_score = len([used for used in weekday_has_data if used]) * 100 // 7
+    score = (history_score * 50 + coverage * 30 + weekday_score * 20) // 100
+
+    if score < 25:
+        label = "Startphase"
+    elif score < 50:
+        label = "Lernt"
+    elif score < 75:
+        label = "Gute Basis"
+    else:
+        label = "Gut gelernt"
+
+    detail = str(tracking_days) + " Tage erfasst"
+    return score, label, detail
+
+
 def draw_statistics_view():
     cache = build_statistics_cache()
     values = get_statistics_window_values(cache)
@@ -2019,11 +2056,12 @@ def draw_statistics_view():
             display.text("Packung seit -", 8, 104, scale=1)
 
     else:
-        display.text("Modell lernt noch", 8, 28, scale=2)
-        display.text("Morgen: ab 28 Tagen", 8, 58, scale=1)
-        display.text("Morgen ohne Kaffee: -", 8, 78, scale=1)
-        display.text("Modellstatus: Modell lernt noch", 8, 98, scale=1)
-        display.text("Trend: ab 8 Wochen", 8, 118, scale=1)
+        score, label, detail = get_learning_status(cache)
+        display.text("KI-Lernstand", 8, 28, scale=2)
+        display.text(detail, 8, 58, scale=1)
+        display.text("Bewertung: " + str(score) + "%", 8, 78, scale=2)
+        display.text(label, 8, 100, scale=2)
+        display.text("Basis: Tage + Wochentage", 8, 118, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
@@ -3025,6 +3063,12 @@ def button_pressed(pin):
         return
 
     if view_statistics_active:
+        if display.pressed(BUTTON_C):
+            view_statistics_active = False
+            statistics_page = 3
+            statistics_window = 7
+            anti_ghosting_full_refresh()
+            return
         if display.pressed(BUTTON_UP):
             statistics_page = (statistics_page - 1) % 4
             update_display(True)
@@ -3055,12 +3099,6 @@ def button_pressed(pin):
                 update_display(True)
                 return
         elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
-            anti_ghosting_full_refresh()
-            return
-        if display.pressed(BUTTON_C):
-            view_statistics_active = False
-            statistics_page = 0
-            statistics_window = 7
             anti_ghosting_full_refresh()
             return
         update_display(False)
@@ -3273,7 +3311,7 @@ def button_pressed(pin):
             elif current_menu_option == 1:
                 view_statistics_active = True
                 menu_active = False  # Schließe Hauptmenü
-                statistics_page = 0  # Immer mit Seite 0 starten
+                statistics_page = 3  # Lernbewertung zuerst anzeigen
                 statistics_window = 7
             elif current_menu_option == 2:
                 clear_today_log_entries(log_file, format_date(time.localtime(current_date)))
