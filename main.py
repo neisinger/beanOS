@@ -41,6 +41,7 @@ bean_pack_notification_start_time = 0  # Zeit für automatisches Ausblenden
 achievement_notification_start_time = 0  # Zeit für Achievement Auto-Hide
 
 import badger2040, machine, time, json, uos
+import math
 
 try:
     import badger_os
@@ -111,6 +112,19 @@ def get_main_bitmap_fallback_files():
         "images/pixelart/main_296x128.bin",
         "/images/pixelart/main.bin",
         "images/pixelart/main.bin",
+    )
+
+
+def get_sleep_bitmap_fallback_files():
+    return (
+        "/images/sleep_296x128.bin",
+        "images/sleep_296x128.bin",
+        "/images/sleep.bin",
+        "images/sleep.bin",
+        "/images/pixelart/sleep_296x128.bin",
+        "images/pixelart/sleep_296x128.bin",
+        "/images/pixelart/sleep.bin",
+        "images/pixelart/sleep.bin",
     )
 
 # Battery monitoring for the Badger2040's VSYS input.
@@ -573,10 +587,12 @@ log_write_counter = 0
 achievements_write_counter = 0
 
 def invalidate_log_cache():
-    global log_write_counter, log_cache_key, log_cache_value
+    global log_write_counter, log_cache_key, log_cache_value, statistics_cache_key, statistics_cache
     log_write_counter += 1
     log_cache_key = None
     log_cache_value = None
+    statistics_cache_key = None
+    statistics_cache = None
     invalidate_fs_cache()
     mark_ui_dirty()
 
@@ -605,8 +621,16 @@ maintenance_history_scroll = 0            # Scroll offset for maintenance histor
 # Achievement menu navigation  
 achievement_selected = 0                   # Currently selected achievement
 
-# Statistics page navigation (multi-page statistics view)
-statistics_page = 0  # 0 = Total statistics, 1 = Bean statistics
+# Statistics page navigation: 0 Gesamt, 1 Wochentage, 2 Bohnen, 3 Lernen
+statistics_page = 0
+statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
+statistics_refresh_count = 0
+statistics_cache_key = None
+statistics_cache = None
+learning_file = "learning.json"
+learning_flash_writes = 0
+learning_peak_ram = 0
+learning_replay_ms = 0
 
 # =============================================================================
 # DRINK TRACKING SYSTEM
@@ -1014,6 +1038,7 @@ def get_achievement_definitions():
         # Streak-basiert
         "streak_7": {"name": "Consistency Expert", "desc": "7 Tage in Folge Kaffee", "icon": "=7", "category": "Streaks"},
         "streak_30": {"name": "Consistency Master", "desc": "30 Tage in Folge Kaffee", "icon": "=30", "category": "Streaks"},
+        "streak_100": {"name": "Consistency Guru", "desc": "100 Tage in Folge Kaffee", "icon": "=100", "category": "Streaks"},
         
         # Spezialgetränke
         "stay_cool": {"name": "Stay Cool", "desc": "Ersten Iced Latte getrunken", "icon": "~", "category": "Spezialgetränke"},
@@ -1086,13 +1111,19 @@ def check_achievements():
     
     # Streak-Achievements
     current_streak = calculate_coffee_streak()
-    if current_streak >= 7 and "streak_7" not in achievements:
-        achievements["streak_7"] = format_date(time.localtime(current_date))
-        new_achievements.append("streak_7")
-    
-    if current_streak >= 30 and "streak_30" not in achievements:
-        achievements["streak_30"] = format_date(time.localtime(current_date))
-        new_achievements.append("streak_30")
+    streak_targets = {
+        "streak_7": 7,
+        "streak_30": 30,
+        "streak_100": 100,
+    }
+    for streak_key, min_days in streak_targets.items():
+        if current_streak >= min_days:
+            if streak_key not in achievements:
+                achievements[streak_key] = format_date(time.localtime(current_date))
+                new_achievements.append(streak_key)
+        elif streak_key in achievements:
+            # Bei einer unterbrochenen Serie beginnt der Fortschritt von vorne.
+            del achievements[streak_key]
     
     # Speichere Achievements und zeige Benachrichtigung
     if new_achievements:
@@ -1248,6 +1279,12 @@ def calculate_coffee_streak():
     
     return streak
 
+def get_statistics_start_date_text():
+    _, _, _, first_date = calculate_total_statistics_and_first_date()
+    if first_date:
+        return f"seit {first_date}"
+    return "seit --.--.----"
+
 def get_day_total_coffee(date_str):
     cache = get_log_cache()
     return cache["day_totals"].get(date_str, 0)
@@ -1370,6 +1407,183 @@ def get_from_file(file, default, parser=lambda x: x):
 
 def format_date(t): return f"{t[2]:02d}.{t[1]:02d}.{t[0]}"
 
+
+def is_valid_date_parts(day, month, year):
+    if year < 2000 or year > 2100 or month < 1 or month > 12 or day < 1:
+        return False
+    leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+    month_lengths = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    return day <= month_lengths[month - 1]
+
+
+def date_parts(date_str):
+    try:
+        day, month, year = map(int, date_str.split('.'))
+        if not is_valid_date_parts(day, month, year):
+            return None
+        return (day, month, year)
+    except Exception:
+        return None
+
+
+def date_to_ordinal(date_str):
+    parts = date_parts(date_str)
+    if parts is None:
+        return None
+    day, month, year = parts
+    leap_before = (year - 1) // 4 - (year - 1) // 100 + (year - 1) // 400
+    prior_months = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    ordinal = 365 * (year - 1) + leap_before + prior_months[month - 1] + day
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        ordinal += 1
+    return ordinal
+
+
+def ordinal_to_date(ordinal):
+    year = 1
+    while True:
+        leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+        year_days = 366 if leap else 365
+        if ordinal <= year_days:
+            break
+        ordinal -= year_days
+        year += 1
+    leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+    month_lengths = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    month = 1
+    while ordinal > month_lengths[month - 1]:
+        ordinal -= month_lengths[month - 1]
+        month += 1
+    return f"{ordinal:02d}.{month:02d}.{year}"
+
+
+def add_calendar_days(date_str, amount):
+    ordinal = date_to_ordinal(date_str)
+    if ordinal is None:
+        return None
+    return ordinal_to_date(ordinal + amount)
+
+
+def weekday_of_date(date_str):
+    ordinal = date_to_ordinal(date_str)
+    if ordinal is None:
+        return -1
+    return (ordinal + 5) % 7
+
+
+def clamp(value, minimum, maximum):
+    if value < minimum:
+        return minimum
+    if value > maximum:
+        return maximum
+    return value
+
+
+def round_one(value):
+    if not math.isfinite(value):
+        return 0.0
+    rounded = round(value, 1)
+    if abs(rounded) < 0.05:
+        return 0.0
+    return rounded
+
+
+def build_statistics_cache():
+    global statistics_cache_key, statistics_cache
+    cache_key = (log_write_counter, current_date)
+    if statistics_cache_key == cache_key and statistics_cache is not None:
+        return statistics_cache
+
+    today = format_date(time.localtime(current_date))
+    today_ordinal = date_to_ordinal(today)
+    log_cache = get_log_cache()
+    first_date = log_cache["first_date"]
+    start_ordinal = date_to_ordinal(first_date) if first_date else None
+
+    day_totals = {}
+    valid_entries = 0
+    for date_str, espresso, cappuccino, other_counts in log_cache["day_entries"]:
+        ordinal = date_to_ordinal(date_str)
+        if ordinal is None or ordinal >= today_ordinal:
+            continue
+        if start_ordinal is not None and ordinal < start_ordinal:
+            continue
+        if ordinal in day_totals:
+            continue
+        total = int(espresso) + int(cappuccino) + sum(other_counts)
+        if total < 0:
+            continue
+        day_totals[date_str] = total
+        valid_entries += 1
+
+    if first_date:
+        first_ordinal = date_to_ordinal(first_date)
+        if first_ordinal is not None:
+            tracking_days = max(0, today_ordinal - first_ordinal)
+        else:
+            tracking_days = 0
+    else:
+        tracking_days = 0
+
+    def window_values(window):
+        if tracking_days <= 0:
+            return []
+        length = tracking_days if window == 0 else window
+        start = today_ordinal - length
+        if start_ordinal is not None:
+            start = max(start, start_ordinal)
+        values = []
+        ord_value = start
+        while ord_value < today_ordinal:
+            date_str = ordinal_to_date(ord_value)
+            values.append(day_totals.get(date_str, 0))
+            ord_value += 1
+        return values
+
+    pack_starts = []
+    for date_str, size_text in log_cache["bean_packs"]:
+        ordinal = date_to_ordinal(date_str)
+        if ordinal is None:
+            continue
+        try:
+            size = int(size_text.replace('g', '').strip())
+        except Exception:
+            continue
+        if size <= 0:
+            continue
+        pack_starts.append((ordinal, date_str, size))
+    pack_starts.sort()
+
+    completed_packs = []
+    for index in range(len(pack_starts) - 1):
+        start_ord, start_date, size = pack_starts[index]
+        next_ord = pack_starts[index + 1][0]
+        if next_ord <= start_ord:
+            continue
+        usage = 0
+        ord_value = start_ord
+        while ord_value < next_ord:
+            date_str = ordinal_to_date(ord_value)
+            usage += day_totals.get(date_str, 0)
+            ord_value += 1
+        completed_packs.append((size, usage, next_ord - start_ord))
+
+    cache = {
+        "today": today,
+        "today_ordinal": today_ordinal,
+        "first_date": first_date,
+        "tracking_days": tracking_days,
+        "day_totals": day_totals,
+        "window_7": window_values(7),
+        "window_30": window_values(30),
+        "window_all": window_values(0),
+        "pack_starts": pack_starts,
+        "completed_packs": completed_packs,
+    }
+    statistics_cache_key = cache_key
+    statistics_cache = cache
+    return cache
+
 def save_data(date, espresso, cappuccino, drink_counts):
     headers = "Datum,Espresso,Cappuccino," + ",".join(drink_menu_options)
     expected_cols = 3 + len(drink_menu_options)
@@ -1441,9 +1655,22 @@ def nap():
     display.set_update_speed(badger2040.UPDATE_NORMAL)
     display.set_pen(15)
     display.clear()
+    sleep_bg_drawn = False
     sleep_bg_file = get_sleep_bitmap_file()
     if sleep_bg_file:
-        draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
+        sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
+    if not sleep_bg_drawn:
+        for fallback_file in get_sleep_bitmap_fallback_files():
+            if fallback_file == sleep_bg_file:
+                continue
+            if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                sleep_bg_drawn = True
+                break
+    if not sleep_bg_drawn:
+        print("Sleep-Hintergrund konnte nicht geladen werden")
+        display.set_pen(0)
+        sleep_text = "beanOS schläft"
+        display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
     display.update()
     time.sleep(1)
 
@@ -1577,6 +1804,203 @@ def check_maintenance_warnings():
     maintenance_cache_value = warnings
     return warnings
 
+def anti_ghosting_full_refresh():
+    global statistics_refresh_count
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    mark_ui_dirty()
+    update_display(True)
+    statistics_refresh_count = 0
+    try:
+        display.set_update_speed(badger2040.UPDATE_TURBO)
+    except Exception:
+        pass
+
+
+def get_statistics_window_values(cache):
+    if statistics_window == 7:
+        return cache["window_7"]
+    if statistics_window == 30:
+        return cache["window_30"]
+    return cache["window_all"]
+
+
+def draw_statistics_view():
+    cache = build_statistics_cache()
+    values = get_statistics_window_values(cache)
+
+    display.set_pen(15)
+    display.clear()
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+    display.set_font("bitmap8")
+
+    if cache["first_date"]:
+        start_text = "seit " + cache["first_date"]
+    else:
+        start_text = "seit --.--.----"
+    display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 2, 2)
+
+    titles = ("Gesamt", "Wochentage", "Bohnen", "Lernen")
+    display.text(titles[statistics_page], 10, 2)
+
+    display.set_pen(0)
+    display.rectangle(0, 20, WIDTH, HEIGHT - 20)
+    display.set_pen(15)
+    display.rectangle(0, 21, WIDTH, HEIGHT - 22)
+    display.set_pen(0)
+
+    if statistics_page == 0:
+        if not values:
+            display.text("Keine erfassten Tage", 8, 30, scale=2)
+        else:
+            total = sum(values)
+            average = total / len(values) if len(values) > 0 else 0
+            window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
+            display.text(window_name, 8, 25, scale=1)
+            display.text(f"ca. {average:.1f} Getraenke/Tag".replace('Getraenke', 'Getrank'), 8, 43, scale=2)
+            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 68, scale=1)
+
+            if statistics_window in (7, 30) and len(values) == statistics_window:
+                prior_start = cache["today_ordinal"] - 2 * statistics_window
+                prior_end = cache["today_ordinal"] - statistics_window
+                if cache["first_date"]:
+                    first_ord = date_to_ordinal(cache["first_date"])
+                    if first_ord is not None and prior_start >= first_ord:
+                        prior = []
+                        ord_value = prior_start
+                        while ord_value < prior_end:
+                            prior.append(cache["day_totals"].get(ordinal_to_date(ord_value), 0))
+                            ord_value += 1
+                        prior_avg = sum(prior) / len(prior)
+                        diff = round_one(average - prior_avg)
+                        if diff == 0.0:
+                            trend = "unveraendert".replace('aendert', 'aendert')
+                        else:
+                            trend = ("+" if diff > 0 else "") + str(diff).replace('.', ',') + "/Tag"
+                        display.text(trend, 8, 89, scale=1)
+
+            if statistics_window == 7:
+                espresso = 0
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    for entry in get_log_cache()["day_entries"]:
+                        if entry[0] == date_str:
+                            day_total = entry[1] + entry[2] + sum(entry[3])
+                            if day_total > 0:
+                                espresso += entry[1]
+                            break
+                espresso_share = 100 * espresso / total if total > 0 else 0
+                display.text("Espresso-Anteil: " + (str(round_one(espresso_share)) + " %" if total > 0 else "-"), 8, 109, scale=1)
+
+    elif statistics_page == 1:
+        if not values:
+            display.text("Keine Daten im Zeitraum", 8, 35, scale=2)
+        else:
+            bars = [0] * 7
+            counts = [0] * 7
+            if statistics_window == 7:
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    weekday = weekday_of_date(date_str)
+                    bars[weekday] = cache["day_totals"].get(date_str, 0)
+                    counts[weekday] += 1
+            else:
+                if len(values) < 28:
+                    display.text("Wochentage ab 28 Tagen", 8, 28, scale=1)
+                    display.text("Noch " + str(28 - len(values)) + " Tage", 8, 46, scale=2)
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    weekday = weekday_of_date(date_str)
+                    bars[weekday] += cache["day_totals"].get(date_str, 0)
+                    counts[weekday] += 1
+                if len(values) >= 28:
+                    for i in range(7):
+                        bars[i] = bars[i] / counts[i] if counts[i] > 0 else 0
+
+            if statistics_window == 7 or len(values) >= 28:
+                max_value = max(bars)
+                if max_value <= 0:
+                    display.text("Keine Getraenke im Zeitraum".replace('aenke', 'aenke'), 8, 28, scale=1)
+                maxima = [i for i, value in enumerate(bars) if value == max_value and max_value > 0]
+                day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+                if len(maxima) == 1:
+                    display.text(str(round(max_value, 1)).replace('.', ',') + " max", 8, 25, scale=1)
+                else:
+                    names = "/".join(day_names[i] for i in maxima)
+                    display.text("Spitze: " + names, 8, 25, scale=1)
+
+                if max_value > 0:
+                    for i, value in enumerate(bars):
+                        height = int(44 * value / max_value)
+                        if value == 0:
+                            height = 2
+                        x = 8 + i * 40
+                        display.rectangle(x, 100 - height, 24, height)
+                        display.text(day_names[i], x + 4, 104, scale=1)
+                        if len(maxima) == 1 and maxima[0] == i:
+                            display.text(str(round(value, 1)).replace('.', ','), x + 2, 82 - height, scale=1)
+
+    elif statistics_page == 2:
+        pack_starts = cache["pack_starts"]
+        completed = cache["completed_packs"]
+        if pack_starts:
+            display.text("Bohnen/Jahr: ", 8, 24, scale=1)
+            today_ord = cache["today_ordinal"]
+            twelve_month_grams = sum(size for ord_value, date_str, size in pack_starts if ord_value >= today_ord - 365)
+            display.text("ca. " + str(round(twelve_month_grams / 1000.0, 1)).replace('.', ',') + " kg", 8, 40, scale=2)
+            if today_ord - pack_starts[0][0] < 365:
+                display.text("seit Start", 170, 40, scale=1)
+        else:
+            display.text("Bohnen/Jahr: noch offen", 8, 30, scale=1)
+
+        if completed:
+            samples = completed[-3:]
+            grams_values = [size / usage if usage > 0 else 0 for size, usage, duration in samples]
+            grams_values = [value for value in grams_values if value > 0]
+            durations = [duration for size, usage, duration in samples]
+            if grams_values:
+                grams_per_drink = sum(grams_values) / len(grams_values)
+                count_label = " (" + str(len(samples)) + " Pack.)"
+                display.text("ca. " + str(round(grams_per_drink, 1)).replace('.', ',') + " g/Getraenk".replace('aenk', 'ank') + count_label, 8, 62, scale=1)
+            hold_days = sum(durations) / len(durations) if durations else 0
+            display.text("Packung ca. " + str(round(hold_days, 1)).replace('.', ',') + " Tage", 8, 82, scale=1)
+        else:
+            display.text("g/Getraenk: noch offen", 8, 62, scale=1)
+            display.text("Packung laeuft noch".replace('ae', 'ae'), 8, 82, scale=1)
+
+        if pack_starts:
+            display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 104, scale=1)
+            if completed:
+                display.text("[Schaetzung] Prognose ab 1. Packung".replace('ae', 'ae'), 8, 122, scale=1)
+            else:
+                display.text("Prognose ab 1. Packung", 8, 122, scale=1)
+        else:
+            display.text("Packung seit -", 8, 104, scale=1)
+
+    else:
+        display.text("Modell lernt noch", 8, 28, scale=2)
+        display.text("Morgen: ab 28 Tagen", 8, 58, scale=1)
+        display.text("Morgen ohne Kaffee: -", 8, 78, scale=1)
+        display.text("Modellstatus: Modell lernt noch", 8, 98, scale=1)
+        display.text("Trend: ab 8 Wochen", 8, 118, scale=1)
+
+    if statistics_page in (0, 1):
+        display.set_pen(15)
+        display.rectangle(0, 118, WIDTH, 10)
+        display.set_pen(0)
+        labels = (("A 7T", 7), ("B 30T", 30), ("C Ges", 0))
+        x_positions = (8, 100, 196)
+        for i, (label, window) in enumerate(labels):
+            if statistics_window == window:
+                display.set_pen(0)
+                display.rectangle(x_positions[i] - 2, 118, 78, 10)
+                display.set_pen(15)
+            else:
+                display.set_pen(0)
+            display.text(label, x_positions[i], 120, scale=1)
+
+
 def build_render_signature(screen, maintenance_warnings):
     if screen == "maintenance_history":
         return (
@@ -1605,7 +2029,7 @@ def build_render_signature(screen, maintenance_warnings):
     if screen == "change_date":
         return (current_date, temp_date)
     if screen == "statistics":
-        return (statistics_page, bean_pack_size_index, log_write_counter, current_date)
+        return (statistics_page, statistics_window, log_write_counter, current_date, statistics_refresh_count)
     if screen == "info":
         return (version, current_date)
     if screen == "drink_menu":
@@ -1788,7 +2212,7 @@ def update_display(full_update=False):
         
         # Unvollständige Streaks hinzufügen
         current_streak = calculate_coffee_streak()
-        for key in ["streak_7", "streak_30"]:
+        for key in ["streak_7", "streak_30", "streak_100"]:
             if key not in achievements:
                 display_items.append(("incomplete", key, definitions[key], current_streak))
         
@@ -1834,7 +2258,8 @@ def update_display(full_update=False):
                     if item[0] == "incomplete":
                         # Unvollständiges Streak-Achievement
                         key, achievement, current_streak = item[1], item[2], item[3]
-                        max_streak = 7 if key == "streak_7" else 30
+                        streak_goals = {"streak_7": 7, "streak_30": 30, "streak_100": 100}
+                        max_streak = streak_goals.get(key, 30)
 
                         # Icon und Name in größerer Schrift
                         icon_text = f"[ ] {achievement['name']}"
@@ -1991,9 +2416,8 @@ def update_display(full_update=False):
         finalize_render(screen, signature)
         return
 
-    # Use TURBO mode (partial updates) more frequently for better fluidity
-    # Full refresh only every 30 updates or when explicitly requested
-    display.set_update_speed(badger2040.UPDATE_NORMAL if full_update or refresh_count >= 30 else badger2040.UPDATE_TURBO)
+    # Jedes zehnte Update ist ein voller Refresh, sofern kein Anti-Ghosting-Refresh aktiv ist.
+    display.set_update_speed(badger2040.UPDATE_NORMAL if full_update or refresh_count >= 10 else badger2040.UPDATE_TURBO)
     refresh_count = 0 if full_update else refresh_count + 1
     display.set_pen(15)
     display.clear()
@@ -2079,7 +2503,11 @@ def update_display(full_update=False):
         return
     elif view_statistics_active:
         menu_active = False
-        
+        draw_statistics_view()
+        display.update()
+        finalize_render(screen, signature)
+        return
+
         # Vollständiges Clearing für Statistik-Anzeige
         display.set_pen(15)
         display.clear()
@@ -2098,9 +2526,9 @@ def update_display(full_update=False):
         else:
             display.text("Statistik", 10, 2)
         
-        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
-        date_str = format_date(time.localtime(current_date))
-        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+        # Startdatum rechts im Titel anzeigen
+        start_date_text = get_statistics_start_date_text()
+        display.text(start_date_text, WIDTH - display.measure_text(start_date_text, 1) - 2, 2)
         
         # Weißer Hintergrund für Inhalt
         display.set_pen(15)
@@ -2543,17 +2971,46 @@ def button_pressed(pin):
 
     if view_statistics_active:
         if display.pressed(BUTTON_UP):
-            statistics_page = (statistics_page - 1) % 2  # Zwei Seiten: 0 und 1
-            update_display(False)
+            statistics_page = (statistics_page - 1) % 4
+            update_display(True)
             return
         if display.pressed(BUTTON_DOWN):
-            statistics_page = (statistics_page + 1) % 2
-            update_display(False)
-            return
-        if display.pressed(BUTTON_C): 
-            view_statistics_active = False
-            menu_active = True
+            statistics_page = (statistics_page + 1) % 4
             update_display(True)
+            return
+        if statistics_page in (0, 1):
+            if display.pressed(BUTTON_A):
+                if statistics_window == 7:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 7
+                    build_statistics_cache()
+                    update_display(True)
+                return
+            if display.pressed(BUTTON_B):
+                if statistics_window == 30:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 30
+                    build_statistics_cache()
+                    update_display(True)
+                return
+            if display.pressed(BUTTON_C):
+                if statistics_window == 0:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 0
+                    build_statistics_cache()
+                    update_display(True)
+                return
+        elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
+            anti_ghosting_full_refresh()
+            return
+        if display.pressed(BUTTON_C):
+            view_statistics_active = False
+            statistics_page = 0
+            statistics_window = 7
+            anti_ghosting_full_refresh()
             return
         update_display(False)
         return
@@ -2704,7 +3161,7 @@ def button_pressed(pin):
         
         # Unvollständige Streaks hinzufügen
         current_streak = calculate_coffee_streak()
-        for key in ["streak_7", "streak_30"]:
+        for key in ["streak_7", "streak_30", "streak_100"]:
             if key not in achievements:
                 display_items.append(("incomplete", key, definitions[key], current_streak))
         
@@ -2750,6 +3207,7 @@ def button_pressed(pin):
             battery_reminder_active = battery_reminder_count >= 10
             button_press_count = 0
             daily_achievement_unlocked = False  # Achievement-Icon für neuen Tag zurücksetzen
+            check_achievements()  # Streak-Achievements bei Pausentagen ggf. zurücksetzen
             update_display(True)
         else:
             # Menu navigation uses partial update for fluid scrolling
@@ -2765,6 +3223,7 @@ def button_pressed(pin):
                 view_statistics_active = True
                 menu_active = False  # Schließe Hauptmenü
                 statistics_page = 0  # Immer mit Seite 0 starten
+                statistics_window = 7
             elif current_menu_option == 2:
                 clear_today_log_entries(log_file, format_date(time.localtime(current_date)))
                 espresso_count, cappuccino_count = 0, 0
@@ -2850,7 +3309,10 @@ if __name__ == "__main__":
             else:
                 last_button_press_time[btn] = 0
 
-        if time.time() - last_interaction_time > 15:
+        # Während Statistik- und Achievement-Ansichten den Sleep-Timer pausieren.
+        if view_statistics_active or view_achievements_active:
+            last_interaction_time = time.time()
+        elif time.time() - last_interaction_time > 15:
             # Nicht in den Schlafmodus gehen, wenn eine Wartungswarnung angezeigt wird
             maintenance_warnings = check_maintenance_warnings()
             if not (maintenance_warnings and not maintenance_warning_hidden):
