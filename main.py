@@ -48,11 +48,17 @@ except Exception:
     badger_os = None
 
 try:
-    from ui_bitmaps import get_notification_bitmap_file, get_sleep_bitmap_file
+    from ui_bitmaps import (
+        get_notification_bitmap_file,
+        get_sleep_bitmap_file,
+        get_main_bitmap_file,
+    )
 except Exception:
     def get_notification_bitmap_file(notification_type):
         return None
     def get_sleep_bitmap_file():
+        return None
+    def get_main_bitmap_file():
         return None
 
 
@@ -93,6 +99,19 @@ def get_notification_bitmap_fallback_files(notification_type):
             "images/maintenance.bin",
         )
     return ()
+
+
+def get_main_bitmap_fallback_files():
+    return (
+        "/images/main_296x128.bin",
+        "images/main_296x128.bin",
+        "/images/main.bin",
+        "images/main.bin",
+        "/images/pixelart/main_296x128.bin",
+        "images/pixelart/main_296x128.bin",
+        "/images/pixelart/main.bin",
+        "images/pixelart/main.bin",
+    )
 
 # Battery monitoring for the Badger2040's VSYS input.
 # Badger2040 exposes battery sense on ADC29 and a reference voltage on ADC28
@@ -2381,7 +2400,45 @@ def update_display(full_update=False):
         finalize_render(screen, signature)
         return
     else:
-        # Hauptbildschirm - Zähler im schönen Design        
+        # Hauptbildschirm - Zähler im schönen Design
+        main_bg_drawn = False
+        main_bg_file = get_main_bitmap_file()
+        if main_bg_file:
+            main_bg_drawn = draw_bitmap_from_file(0, 0, main_bg_file, WIDTH, HEIGHT)
+        if not main_bg_drawn:
+            for fallback_file in get_main_bitmap_fallback_files():
+                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                    main_bg_drawn = True
+                    break
+
+        # Titelbalken nach dem Hintergrund erneut setzen.
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.text("beanOS", 10, 2)
+
+        if daily_achievement_unlocked:
+            star_size = 16
+            icon_x = (WIDTH - star_size) // 2
+            icon_y = 0
+            star_bitmap = ICON_MAP.get("★")
+            if star_bitmap:
+                for row in range(0, 32, 2):
+                    for col in range(0, 32, 2):
+                        byte_idx = row * 4 + (col // 8)
+                        bit_idx = 7 - (col % 8)
+                        if byte_idx < len(star_bitmap) and ((star_bitmap[byte_idx] >> bit_idx) & 1):
+                            display.set_pen(0)
+                            display.rectangle(icon_x + col // 2, icon_y + row // 2, 1, 1)
+
+        date_str = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_str, 1) - 49
+        display.set_pen(15)
+        display.text(date_str, date_x, 2)
+        if maintenance_warnings and maintenance_warning_hidden:
+            display.text("!", WIDTH - display.measure_text(date_str, 1) - 60, 2)
+        display.set_pen(0)
+
         # Drei Boxen für die Getränke
         box_width = 90
         box_height = 60

@@ -35,6 +35,10 @@ _SLEEP_BITMAP_FILES = (
     "sleep_296x128.bin",
     "sleep.bin",
 )
+_MAIN_BITMAP_FILES = (
+    "main_296x128.bin",
+    "main.bin",
+)
 
 
 def _path_exists(path):
@@ -61,6 +65,15 @@ def get_notification_bitmap_file(notification_type):
 def get_sleep_bitmap_file():
     """Return filesystem path for the sleep background."""
     for file_name in _SLEEP_BITMAP_FILES:
+        for path in _iter_candidates(file_name):
+            if _path_exists(path):
+                return path
+    return None
+
+
+def get_main_bitmap_file():
+    """Return filesystem path for the main screen background."""
+    for file_name in _MAIN_BITMAP_FILES:
         for path in _iter_candidates(file_name):
             if _path_exists(path):
                 return path

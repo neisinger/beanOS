@@ -23,7 +23,7 @@ beanOS ist eine vollständige Kaffeeverfolgungsanwendung für das Badger2040 E-I
 - 🎨 E-Ink-optimierte Bitmap-Icons
 - 💾 Automatische CSV-Protokollierung
 
-**Installation:** Kopiere `main.py`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dein Badger2040. Wenn du die Wartungsintervalle anpassen willst, füge optional auch `maintenance_config.json` hinzu. Für den Sleep-Hintergrund kopiere zusätzlich `images/pixelart/sleep_296x128.bin` auf den Badger (Pfad `images/pixelart/`).
+**Installation:** Kopiere `main.py`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dein Badger2040. Wenn du die Wartungsintervalle anpassen willst, füge optional auch `maintenance_config.json` hinzu. Für Main- und Sleep-Hintergrund kopiere zusätzlich `images/pixelart/main_296x128.bin` und `images/pixelart/sleep_296x128.bin` auf den Badger (Pfad `images/pixelart/`).
 
 ---
 
@@ -343,7 +343,7 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 2. Öffnen Sie Thonny IDE und stellen Sie sicher, dass das Gerät erkannt wird
 3. Kopieren Sie die Dateien `main.py`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dem Badger2040
 4. Optional: Falls Sie die Wartungsintervalle anpassen möchten, kopieren Sie zusätzlich `maintenance_config.json` in dasselbe Verzeichnis
-5. Für den Sleep-Hintergrund zusätzlich `images/pixelart/sleep_296x128.bin` nach `images/pixelart/` auf dem Badger kopieren
+5. Für Main- und Sleep-Hintergrund zusätzlich `images/pixelart/main_296x128.bin` und `images/pixelart/sleep_296x128.bin` nach `images/pixelart/` auf dem Badger kopieren
 6. Starten Sie das Gerät neu oder führen Sie `main.py` aus
 
 **Das war's!** `main.py` lädt die Bitmap-Assets aus `ui_bitmaps.py` und `icon_bitmaps.py`; `maintenance_config.json` ist nur optional und überschreibt die Standard-Wartungsintervalle.
@@ -352,6 +352,7 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 - **main.py** - Hauptanwendung
 - **ui_bitmaps.py** - UI- und Benachrichtigungs-Bitmaps
 - **icon_bitmaps.py** - Icon-Definitionen für Achievements und Menüelemente
+- **images/pixelart/main_296x128.bin** - Vollbild-Hintergrund für den Hauptbildschirm
 - **images/pixelart/sleep_296x128.bin** - Vollbild-Hintergrund für den Sleep-Modus
 - **maintenance_config.json** *(optional)* - Anpassbare Wartungsintervalle
 
@@ -1284,6 +1285,7 @@ Bei korrupten Dateien:
 ### v2.6.1 (Current)
 - 🧠 **Caching**: Screen-Signaturen fuer gezieltes Redraw, weniger Display-Updates
 - 🗃️ **FS**: File-Exists-Cache konsequenter genutzt
+- 🖼️ **Main Screen**: Vollbild-Bitmap-Hintergrund für den Hauptbildschirm (`images/pixelart/main_296x128.bin`)
 - 💤 **Sleep Screen**: Vollbild-Bitmap für den Ruhemodus (`images/pixelart/sleep_296x128.bin`)
 
 ### v2.6.0
