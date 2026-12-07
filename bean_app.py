@@ -2284,6 +2284,245 @@ def get_learning_status_legacy(cache):
     return score, label, detail, prediction, base_mae, backtest_count, target_weekday, method
 
 
+def scan_last_pack_start(today_ord):
+    last_ord = None
+    last_size = None
+    last_date = None
+    if not file_exists(log_file):
+        return None, None, None
+
+    try:
+        with open(log_file, "r") as file:
+            for line in file:
+                parts = line.strip().split(",")
+                if len(parts) != 2 or not parts[1].startswith("NEUE_PACKUNG:"):
+                    continue
+                ord_value = date_to_ordinal(parts[0])
+                if ord_value is None or ord_value > today_ord:
+                    continue
+                try:
+                    size = int(parts[1][13:].replace("g", "").strip())
+                except Exception:
+                    continue
+                if size <= 0:
+                    continue
+                last_ord = ord_value
+                last_size = size
+                last_date = parts[0]
+    except Exception as e:
+        debug("DEBUG: Pack start scan error: " + str(e))
+
+    return last_ord, last_size, last_date
+
+
+def scan_recent_pack_starts(today_ord, limit=6):
+    starts = []
+    if not file_exists(log_file):
+        return starts
+
+    try:
+        with open(log_file, "r") as file:
+            for line in file:
+                parts = line.strip().split(",")
+                if len(parts) != 2 or not parts[1].startswith("NEUE_PACKUNG:"):
+                    continue
+                ord_value = date_to_ordinal(parts[0])
+                if ord_value is None or ord_value > today_ord:
+                    continue
+                try:
+                    size = int(parts[1][13:].replace("g", "").strip())
+                except Exception:
+                    continue
+                if size <= 0:
+                    continue
+                if starts and starts[-1][0] == ord_value:
+                    starts[-1] = (ord_value, size)
+                else:
+                    starts.append((ord_value, size))
+                if len(starts) > limit:
+                    starts = starts[-limit:]
+    except Exception as e:
+        debug("DEBUG: Pack list scan error: " + str(e))
+
+    return starts
+
+
+def scan_weighted_usage(start_ord, end_ord, count_live=False):
+    weighted = 0
+    espresso = 0
+    cappuccino = 0
+    other = 0
+    known_days = 0
+
+    if file_exists(log_file):
+        try:
+            with open(log_file, "r") as file:
+                for line in file:
+                    parts = line.strip().split(",")
+                    if len(parts) < 3:
+                        continue
+                    ord_value = date_to_ordinal(parts[0])
+                    if ord_value is None or ord_value <= start_ord or ord_value >= end_ord:
+                        continue
+                    espresso_value = int(parts[1]) if parts[1].isdigit() else 0
+                    cappuccino_value = int(parts[2]) if parts[2].isdigit() else 0
+                    other_value = 0
+                    for i in range(3, 3 + len(drink_menu_options)):
+                        if i < len(parts) and parts[i].isdigit():
+                            other_value += int(parts[i])
+                    espresso += espresso_value
+                    cappuccino += cappuccino_value
+                    other += other_value
+                    weighted += espresso_value * 8 + cappuccino_value * 16 + other_value * 10
+                    known_days += 1
+        except Exception as e:
+            debug("DEBUG: Pack usage scan error: " + str(e))
+
+    return weighted, known_days, espresso, cappuccino, other
+
+
+def learn_pack_calibration(today_ord):
+    starts = scan_recent_pack_starts(today_ord, 6)
+    factors = []
+
+    for i in range(len(starts) - 1):
+        start_ord, size = starts[i]
+        end_ord = starts[i + 1][0]
+        duration = end_ord - start_ord
+        if duration < 5:
+            continue
+
+        weighted, known_days, espresso, cappuccino, other = scan_weighted_usage(start_ord, end_ord)
+        coverage = known_days * 100 // duration
+        if coverage < 80 or weighted <= 0:
+            continue
+
+        factor = size * 1000 // weighted
+        factor_float = factor / 1000.0
+        if factor_float < 0.5:
+            factor_float = 0.5
+        if factor_float > 2.0:
+            factor_float = 2.0
+        factors.append(factor_float)
+
+    if not factors:
+        return 1.0, False, []
+
+    factors = factors[-5:]
+    ordered = sorted(factors)
+    count = len(ordered)
+    middle = count // 2
+    if count % 2:
+        median_factor = ordered[middle]
+    else:
+        median_factor = (ordered[middle - 1] + ordered[middle]) / 2.0
+
+    return median_factor, True, factors
+
+
+def mix_for_current_pack(cache, start_ord, today_ord, espresso_count, cappuccino_count, drink_counts):
+    weighted, known_days, espresso, cappuccino, other = scan_weighted_usage(start_ord, today_ord + 1)
+    espresso += espresso_count
+    cappuccino += cappuccino_count
+    other += sum(drink_counts)
+    weighted += espresso_count * 8 + cappuccino_count * 16 + sum(drink_counts) * 10
+
+    total_drinks = espresso + cappuccino + other
+    if total_drinks > 0:
+        return weighted, total_drinks, espresso, cappuccino, other
+
+    return weighted, 0, 0, 0, 0
+
+
+def mix_for_last_28_days(today_ord, espresso_count, cappuccino_count, drink_counts):
+    start_ord = today_ord - 28
+    weighted, known_days, espresso, cappuccino, other = scan_weighted_usage(start_ord - 1, today_ord)
+    espresso += espresso_count
+    cappuccino += cappuccino_count
+    other += sum(drink_counts)
+    weighted += espresso_count * 8 + cappuccino_count * 16 + sum(drink_counts) * 10
+    total_drinks = espresso + cappuccino + other
+    return weighted, total_drinks
+
+
+def simulate_pack(cache, espresso_count, cappuccino_count, drink_counts):
+    today_ord = cache["today_ordinal"]
+    start_ord, pack_size, start_date = scan_last_pack_start(today_ord)
+    if start_ord is None or pack_size is None:
+        return None
+
+    k, calibrated, factors = learn_pack_calibration(today_ord)
+
+    weighted_used = 0
+    elapsed_days = 0
+    if start_ord < today_ord:
+        weighted_used, known_days, espresso, cappuccino, other = scan_weighted_usage(start_ord, today_ord)
+        elapsed_days = today_ord - start_ord
+        weighted_used += espresso_count * 8 + cappuccino_count * 16 + sum(drink_counts) * 10
+
+    if start_ord == today_ord:
+        weighted_used = 0
+        elapsed_days = 0
+
+    calibrated_used = int(weighted_used * k)
+    remaining = max(0, pack_size - calibrated_used)
+
+    mix_weighted, mix_drinks, mix_espresso, mix_cappuccino, mix_other = mix_for_current_pack(
+        cache, start_ord, today_ord, espresso_count, cappuccino_count, drink_counts
+    )
+    if mix_drinks <= 0:
+        mix_weighted, mix_drinks = mix_for_last_28_days(today_ord, espresso_count, cappuccino_count, drink_counts)
+
+    prediction_result = get_learning_status(cache)
+    tomorrow_prediction = prediction_result[3]
+
+    values = load_drink_history(cache)
+    remaining_at_end = remaining
+    empty_ord = None
+    for horizon in range(1, 121):
+        target_ord = today_ord + horizon
+        if horizon == 1 and tomorrow_prediction is not None:
+            drink_count = tomorrow_prediction
+        else:
+            target_weekday = weekday_of_date(ordinal_to_date(target_ord))
+            weekday_values = []
+            for history_ord in range(target_ord - 28, target_ord):
+                if weekday_of_date(ordinal_to_date(history_ord)) == target_weekday:
+                    history_value = values.get(history_ord)
+                    if history_value is not None:
+                        weekday_values.append(history_value)
+            if weekday_values:
+                drink_count = median_integer(weekday_values)
+            else:
+                known_values = [values[o] for o in range(target_ord - 28, target_ord) if o in values]
+                drink_count = median_integer(known_values) if known_values else 0
+
+        if mix_drinks > 0:
+            grams_for_day = mix_weighted * drink_count // mix_drinks
+        else:
+            grams_for_day = 0
+
+        remaining_at_end -= grams_for_day
+        if remaining_at_end <= 0:
+            empty_ord = target_ord
+            break
+
+    rest_days = empty_ord - today_ord if empty_ord is not None else None
+
+    return {
+        "start_ord": start_ord,
+        "pack_size": pack_size,
+        "start_date": start_date,
+        "k": k,
+        "calibrated": calibrated,
+        "remaining": remaining,
+        "rest_days": rest_days,
+        "empty_ord": empty_ord,
+        "elapsed_days": elapsed_days,
+        "grams_per_day": weighted_used // max(1, elapsed_days),
+    }
+
+
 def draw_statistics_view():
     cache = build_statistics_cache()
     values = get_statistics_window_values(cache)
@@ -2393,62 +2632,25 @@ def draw_statistics_view():
                             display.text(value_text, value_x, 82 - height, scale=1)
 
     elif statistics_page == 2:
-        pack_starts = cache["pack_starts"]
-        completed = cache["completed_packs"]
-        if pack_starts:
-            display.text("Bohnen/Jahr: ", 8, 24, scale=1)
-            today_ord = cache["today_ordinal"]
-            twelve_month_grams = sum(size for ord_value, date_str, size in pack_starts if ord_value >= today_ord - 365)
-            display.text("ca. " + str(round(twelve_month_grams / 1000.0, 1)).replace('.', ',') + " kg", 8, 40, scale=2)
-            if today_ord - pack_starts[0][0] < 365:
-                display.text("seit Start", 170, 38, scale=1)
+        pack_result = simulate_pack(cache, espresso_count, cappuccino_count, drink_counts)
+        if pack_result is None:
+            display.text("Keine Packung erfasst", 8, 32, scale=2)
+            display.text("Packung seit -", 8, 58, scale=1)
+            display.text("Restdauer offen", 8, 82, scale=2)
         else:
-            display.text("Bohnen/Jahr: noch offen", 8, 30, scale=1)
-
-        if completed:
-            samples = completed[-3:]
-            grams_values = [size / usage if usage > 0 else 0 for size, usage, duration in samples]
-            grams_values = [value for value in grams_values if value > 0]
-            durations = [duration for size, usage, duration in samples]
-            if grams_values:
-                grams_per_drink = sum(grams_values) / len(grams_values)
-                count_label = " (" + str(len(samples)) + " Pack.)"
-                display.text("ca. " + str(round(grams_per_drink, 1)).replace('.', ',') + " g/Getränk" + count_label, 8, 58, scale=1)
-            hold_days = sum(durations) / len(durations) if durations else 0
-            display.text("Packung ca. " + str(round(hold_days, 1)).replace('.', ',') + " Tage", 8, 76, scale=1)
-        else:
-            display.text("g/Getränk: noch offen", 8, 58, scale=1)
-            display.text("Packung läuft noch", 8, 76, scale=1)
-
-        if pack_starts:
-            latest_pack_ord, latest_pack_date, latest_pack_size = pack_starts[-1]
-            display.text("Packung seit " + latest_pack_date[0:5] + latest_pack_date[5:], 8, 94, scale=1)
-
-            used_grams = 0
-            elapsed_days = 0
-            for date_str, espresso_value, cappuccino_value, other_values in get_log_cache()["day_entries"]:
-                ord_value = date_to_ordinal(date_str)
-                if ord_value is not None and latest_pack_ord <= ord_value < today_ord:
-                    used_grams += int(espresso_value) * 8
-                    used_grams += int(cappuccino_value) * 16
-                    used_grams += sum(other_values) * 10
-                    elapsed_days += 1
-
-            used_grams += int(espresso_count) * 8
-            used_grams += int(cappuccino_count) * 16
-            used_grams += sum(drink_counts) * 10
-
-            elapsed_days = max(1, today_ord - latest_pack_ord)
-            grams_per_day = used_grams / elapsed_days if elapsed_days > 0 else 0
-            remaining_grams = max(0, latest_pack_size - used_grams)
-            remaining_days = int((remaining_grams / grams_per_day) + 0.5) if grams_per_day > 0 else 0
-
-            if remaining_grams > 0 and grams_per_day > 0:
-                display.text("noch ca. " + str(remaining_days) + " Tage", 8, 108, scale=1)
+            display.text("Packung seit " + pack_result["start_date"], 8, 28, scale=1)
+            if pack_result["remaining"] <= 0:
+                display.text("Rechnerisch aufgebraucht", 8, 54, scale=2)
+            elif pack_result["rest_days"] is not None:
+                display.text("noch ca. " + str(pack_result["rest_days"]) + " Tage", 8, 54, scale=2)
+                display.text("leer am " + ordinal_to_date(pack_result["empty_ord"]), 8, 82, scale=1)
             else:
-                display.text("Restdauer noch offen", 8, 108, scale=1)
-        else:
-            display.text("Packung seit -", 8, 104, scale=1)
+                display.text("Restdauer offen", 8, 54, scale=2)
+
+            if pack_result["calibrated"]:
+                display.text("Lokal kalibriert", 8, 108, scale=1)
+            else:
+                display.text("Grobe Schätzung", 8, 108, scale=1)
 
     elif statistics_page in (3, 4, 5):
         score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method = get_learning_status(cache)
@@ -2866,17 +3068,9 @@ def update_display(full_update=False):
         display.rectangle(0, 20, WIDTH, HEIGHT-20)
         display.set_pen(0)
 
-        # Berechne Bohnenverbrauch
         bean_pack_size = bean_pack_sizes[bean_pack_size_index]
-        cache = get_log_cache()
-        log_days = len(cache["day_entries"])
-        total_beans_used = 0
-        for _, espresso, cappuccino, other_counts in cache["day_entries"]:
-            daily_beans = int(espresso) * 8 + int(cappuccino) * 16 + sum(other_counts) * 10
-            total_beans_used += daily_beans
-
-        days_per_pack = bean_pack_size / (total_beans_used / log_days) if log_days > 0 and total_beans_used > 0 else 0
-        grams_per_day = total_beans_used / log_days if log_days > 0 else 0
+        statistics_cache = build_statistics_cache()
+        pack_result = simulate_pack(statistics_cache, espresso_count, cappuccino_count, drink_counts)
 
         # Zeige alle verfügbaren Packungsgrößen mit Auswahl
         y_pos = 24
@@ -2921,8 +3115,15 @@ def update_display(full_update=False):
             datum1, groesse1 = last_packs[0]
             display.text(f"{groesse1} {datum1}", stats_x, y_offset, scale=2)
         else:
-            # Keine Packungen vorhanden
             display.text("Keine Packungen", stats_x, y_offset, scale=1)
+
+        if pack_result is not None:
+            if pack_result["remaining"] <= 0:
+                display.text("Aufgebraucht", stats_x, 106, scale=1)
+            elif pack_result["rest_days"] is not None:
+                display.text("rest ca. " + str(pack_result["rest_days"]) + " Tage", stats_x, 106, scale=1)
+            else:
+                display.text("Restdauer offen", stats_x, 106, scale=1)
 
         display.update()
         finalize_render(screen, signature)
