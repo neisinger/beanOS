@@ -1416,60 +1416,18 @@ def nap():
     view_info_active = False
     drink_menu_active = False
     bean_pack_menu_active = False
-    
-    # Spezielles nap-Display mit Titelzeile aber ohne Counter-Rahmen
+
+    # Sleep-Screen sofort zeichnen, wenn der normale Hauptscreen ausgeblendet wird.
+    # UPDATE_NORMAL liefert hier einen volleren E-Ink-Refresh als UPDATE_FAST.
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
     display.set_pen(15)
     display.clear()
-    
-    # Titelzeile wie im normalen Hauptbildschirm
-    display.set_pen(0)
-    display.set_font("bitmap8")
-    display.text("beanOS", 10, 2)
-    
-    # Datum rechts (gleiche Position wie normal)
-    date_str = format_date(time.localtime(current_date))
-    display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
-    
-    # Achievement Symbol zentriert zwischen Logo und Datum
-    if daily_achievement_unlocked:
-        # Berechne Position für zentriertes Achievement-Symbol
-        logo_end = 10 + display.measure_text("beanOS", 1)
-        date_start = WIDTH - display.measure_text(date_str, 1) - 49
-        center_x = (logo_end + date_start) // 2
-        symbol_width = display.measure_text("*", 1)
-        symbol_x = center_x - symbol_width // 2
-        display.text("*", symbol_x, 2)
-    
-    # Counter ohne Rahmen aber an gleicher horizontaler Position, nur tiefer
-    box_width = 90
-    box_height = 60
-    box_spacing = 8
-    start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
-    
-    terms = ["ESPRESSO", "CAPPUCCINO", "ANDERE"]
-    counts = [espresso_count, cappuccino_count, sum(drink_counts)]
-    
-    # Counter nach unten verschieben (Y: 80 statt HEIGHT - 70)
-    for i, (term, count) in enumerate(zip(terms, counts)):
-        box_x = start_x + i * (box_width + box_spacing)
-        box_y = 80  # Etwas nach unten verschoben
-        
-        # Nur Text ohne Rahmen
-        display.set_pen(0)
-        
-        # Zähler (große Zahl)
-        count_str = str(count)
-        count_width = display.measure_text(count_str, 3)
-        count_x = box_x + (box_width - count_width) // 2
-        display.text(count_str, count_x, box_y + 8, scale=3)
-        
-        # Label (kleiner Text) - Position angepasst damit sie nicht zu weit unten stehen
-        label_width = display.measure_text(term, 1)
-        label_x = box_x + (box_width - label_width) // 2
-        display.text(term, label_x, box_y + 35, scale=1)  # 35 statt box_height - 15 (45)
-    
+    sleep_bg_file = get_sleep_bitmap_file()
+    if sleep_bg_file:
+        draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
     display.update()
-    
+    time.sleep(1)
+
     for i in range(5, 0, -1):
         debug(f"{i}...")
         for _ in range(5):
@@ -1477,16 +1435,7 @@ def nap():
             time.sleep(0.1)
             led.value(0)
             time.sleep(0.1)
-    
-    # Sleep-Screen als Vollbild-Bitmap
-    display.set_update_speed(badger2040.UPDATE_FAST)
-    display.set_pen(15)
-    display.clear()
 
-    sleep_bg_file = get_sleep_bitmap_file()
-    if sleep_bg_file:
-        draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
-    display.update()
     time.sleep(1)
 
     debug("System turned off")
