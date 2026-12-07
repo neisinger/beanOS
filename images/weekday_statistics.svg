@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg width="296" height="128" viewBox="0 0 296 128" xmlns="http://www.w3.org/2000/svg">
+<svg width="296" height="128" viewBox="0 0 296 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <rect width="296" height="128" fill="white"/>
 <rect x="0" y="0" width="296" height="20" fill="black"/>
 <text x="10" y="14" font-family="monospace" font-size="8" fill="white" text-anchor="start">Wochentage</text><text x="240" y="14" font-family="monospace" font-size="8" fill="white" text-anchor="start">07.12.2026</text><rect x="0" y="20" width="296" height="108" fill="white"/>

@@ -1899,24 +1899,101 @@ def get_learning_status(cache):
 
     detail = str(tracking_days) + " Tage erfasst"
 
-    target_weekday = (weekday_of_date(ordinal_to_date(cache["today_ordinal"])) + 1) % 7
-    matching_values = []
-    for ord_value in range(cache["today_ordinal"] - 56, cache["today_ordinal"]):
-        date_str = ordinal_to_date(ord_value)
-        if weekday_of_date(date_str) == target_weekday:
-            matching_values.append(day_totals.get(date_str, 0))
+    target_ordinal = cache["today_ordinal"] + 1
+    target_weekday = weekday_of_date(ordinal_to_date(target_ordinal))
 
-    used_matches = [value for value in matching_values if value > 0]
-    prediction = sum(used_matches) / len(used_matches) if used_matches else 0
+    def context_at(ord_value):
+        def lag(days):
+            return day_totals.get(ordinal_to_date(ord_value - days), 0)
 
+        lag1 = lag(1)
+        lag2 = lag(2)
+        lag7 = lag(7)
+        lag14 = lag(14)
+        rolling7 = sum(day_totals.get(ordinal_to_date(ord_value - offset), 0) for offset in range(1, 8)) // 7
+        return lag1, lag2, lag7, lag14, rolling7
+
+    current_context = context_at(target_ordinal)
+    sequence_scores = {}
+    sequence_support = 0
+
+    first_ord = date_to_ordinal(cache["first_date"]) if cache["first_date"] else cache["today_ordinal"] - tracking_days
+    start_ord = max(first_ord, cache["today_ordinal"] - 365)
+
+    for ord_value in range(start_ord + 14, cache["today_ordinal"]):
+        if weekday_of_date(ordinal_to_date(ord_value)) != target_weekday:
+            continue
+
+        target_value = day_totals.get(ordinal_to_date(ord_value), 0)
+        context = context_at(ord_value)
+        distance = (
+            abs(current_context[0] - context[0]) * 3
+            + abs(current_context[1] - context[1]) * 2
+            + abs(current_context[2] - context[2]) * 2
+            + abs(current_context[3] - context[3])
+            + abs(current_context[4] - context[4]) * 2
+        )
+        age = cache["today_ordinal"] - ord_value
+        recency = 101 - min(age, 100)
+        weight = recency // (1 + distance)
+        if weight > 0:
+            sequence_scores[int(target_value)] = sequence_scores.get(int(target_value), 0) + weight
+            sequence_support += weight
+
+    transition_scores = {}
+    transition_support = 0
+
+    def amount_bin(value):
+        if value <= 0:
+            return 0
+        if value <= 2:
+            return 1
+        if value <= 4:
+            return 2
+        return 3
+
+    current_previous_bin = amount_bin(day_totals.get(ordinal_to_date(target_ordinal - 1), 0))
+    for ord_value in range(start_ord + 1, cache["today_ordinal"]):
+        if weekday_of_date(ordinal_to_date(ord_value)) != target_weekday:
+            continue
+
+        previous_bin = amount_bin(day_totals.get(ordinal_to_date(ord_value - 1), 0))
+        if previous_bin != current_previous_bin:
+            continue
+
+        target_value = day_totals.get(ordinal_to_date(ord_value), 0)
+        age = cache["today_ordinal"] - ord_value
+        weight = 101 - min(age, 100)
+        transition_scores[int(target_value)] = transition_scores.get(int(target_value), 0) + weight
+        transition_support += weight
+
+    lag1 = day_totals.get(ordinal_to_date(target_ordinal - 1), 0)
+    lag2 = day_totals.get(ordinal_to_date(target_ordinal - 2), 0)
+    trend_prediction = max(0, int(lag1 + ((lag1 - lag2) * 2) // 3))
+
+    model_votes = {}
+    for value, weight in sequence_scores.items():
+        model_votes[value] = model_votes.get(value, 0) + weight * 5
+    for value, weight in transition_scores.items():
+        model_votes[value] = model_votes.get(value, 0) + weight * 3
+    model_votes[trend_prediction] = model_votes.get(trend_prediction, 0) + max(1, sequence_support // 20)
+
+    prediction = 0
+    if model_votes:
+        max_vote = max(model_votes.values())
+        candidates = [value for value, weight in model_votes.items() if weight == max_vote]
+        prediction = min(candidates)
+
+    observed_matches = sequence_support + transition_support
     confidence = 0
-    if len(used_matches) >= 4:
-        average = sum(used_matches) / len(used_matches)
-        spread = sum(abs(value - average) for value in used_matches) / len(used_matches)
-        consistency = 100 if average <= 0 else max(0, 100 - int(spread * 100 / average))
-        confidence = min(95, 45 + len(used_matches) * 7 + consistency // 10)
-    elif len(used_matches) >= 2:
-        confidence = 30 + len(used_matches) * 10
+    if observed_matches >= 500:
+        leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
+        confidence = min(95, 35 + leading // 2)
+    elif observed_matches >= 100:
+        leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
+        confidence = min(75, 25 + leading // 2)
+    elif observed_matches >= 20:
+        confidence = 20
 
     return score, label, detail, prediction, confidence, target_weekday
 
@@ -1932,17 +2009,20 @@ def draw_statistics_view():
     display.set_pen(15)
     display.set_font("bitmap8")
 
-    if cache["first_date"]:
-        start_text = "seit " + cache["first_date"]
-    else:
-        start_text = "seit --.--.----"
-    display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 6, 2)
-
     if statistics_page in (3, 4, 5):
         display.text("beanAI", 10, 2)
+        date_text = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_text, 1) - 6
+        display.text(date_text, date_x, 2)
     else:
         titles = ("Getränke", "Wochentage", "Bohnen")
         display.text(titles[statistics_page], 10, 2)
+        if cache["first_date"]:
+            start_text = "seit " + cache["first_date"]
+        else:
+            start_text = "seit --.--.----"
+        start_x = WIDTH - display.measure_text(start_text, 1) - 6
+        display.text(start_text, start_x, 2)
 
     display.set_pen(0)
     display.rectangle(0, 20, WIDTH, HEIGHT - 20)
@@ -2055,11 +2135,32 @@ def draw_statistics_view():
             display.text("Packung läuft noch", 8, 76, scale=1)
 
         if pack_starts:
-            display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 94, scale=1)
-            if completed:
-                display.text("[Schätzung] ab 1. Packung", 8, 108, scale=1)
+            latest_pack_ord, latest_pack_date, latest_pack_size = pack_starts[-1]
+            display.text("Packung seit " + latest_pack_date[0:5] + latest_pack_date[5:], 8, 94, scale=1)
+
+            used_grams = 0
+            elapsed_days = 0
+            for date_str, espresso_value, cappuccino_value, other_values in get_log_cache()["day_entries"]:
+                ord_value = date_to_ordinal(date_str)
+                if ord_value is not None and latest_pack_ord <= ord_value < today_ord:
+                    used_grams += int(espresso_value) * 8
+                    used_grams += int(cappuccino_value) * 16
+                    used_grams += sum(other_values) * 10
+                    elapsed_days += 1
+
+            used_grams += int(espresso_count) * 8
+            used_grams += int(cappuccino_count) * 16
+            used_grams += sum(drink_counts) * 10
+
+            elapsed_days = max(1, today_ord - latest_pack_ord)
+            grams_per_day = used_grams / elapsed_days if elapsed_days > 0 else 0
+            remaining_grams = max(0, latest_pack_size - used_grams)
+            remaining_days = int((remaining_grams / grams_per_day) + 0.5) if grams_per_day > 0 else 0
+
+            if remaining_grams > 0 and grams_per_day > 0:
+                display.text("noch ca. " + str(remaining_days) + " Tage", 8, 108, scale=1)
             else:
-                display.text("Prognose ab 1. Packung", 8, 108, scale=1)
+                display.text("Restdauer noch offen", 8, 108, scale=1)
         else:
             display.text("Packung seit -", 8, 104, scale=1)
 
@@ -2090,11 +2191,12 @@ def draw_statistics_view():
 
         elif statistics_page == 4:
             day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+            tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
             display.text("VORHERSAGE", 8, 26, scale=2)
-            display.text("Naechster Tag: " + day_names[target_weekday], 8, 48, scale=1)
+            display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
             if confidence >= 30:
-                display.text(str(round_one(prediction)).replace('.', ',') + " Kaffees", 8, 68, scale=3)
-                display.text("auf Basis gleicher Tage", 8, 94, scale=1)
+                display.text(str(prediction) + " Kaffees", 8, 68, scale=3)
+                display.text("aus Mustersequenzen gelernt", 8, 94, scale=1)
                 display.text(str(confidence) + "% Sicherheit", 8, 112, scale=1)
             else:
                 display.text("Noch zu wenig", 8, 68, scale=2)
@@ -2114,9 +2216,9 @@ def draw_statistics_view():
 
             display.text("DATENBASIS", 8, 26, scale=2)
             display.text(detail, 8, 48, scale=1)
-            display.text("davon mit Kaffee: " + str(used_days), 8, 66, scale=1)
-            display.text("Abdeckung: " + str(min(score, 100)) + "%", 8, 86, scale=2)
-            display.text(str(weekday_covered) + " von 7 Wochentagen", 8, 112, scale=1)
+            display.text("Kaffeetage: " + str(used_days), 8, 66, scale=1)
+            display.text("Tage ohne Kaffee: " + str(max(0, cache["tracking_days"] - used_days)), 8, 86, scale=1)
+            display.text("Wochentage: " + str(weekday_covered) + " von 7", 8, 112, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)

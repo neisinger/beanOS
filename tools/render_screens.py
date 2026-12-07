@@ -2,8 +2,13 @@
 """Generate beanOS README screen renders at 296x128 pixels."""
 
 from pathlib import Path
+import base64
+import io
+
+from PIL import Image
 
 OUT = Path(__file__).resolve().parents[1] / "images"
+ROOT = OUT.parent
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -38,9 +43,59 @@ def box(x, y, w, h, label, scale=1):
     return parts
 
 
+def decode_bin(path):
+    image = Image.new("1", (296, 128), 1)
+    data = path.read_bytes()
+    if len(data) < 4736:
+        return None
+    pixels = image.load()
+    for row in range(128):
+        row_offset = row * 37
+        row_bytes = data[row_offset:row_offset + 37]
+        for col in range(296):
+            byte = row_bytes[col // 8]
+            bit = (byte >> (7 - (col % 8))) & 1
+            pixels[col, row] = 0 if bit else 1
+    return image.convert("RGB")
+
+
+def png_data_uri(image):
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return "data:image/png;base64," + encoded
+
+
 def save(name, body):
+    asset_map = {
+        "achievement_notification.svg": OUT / "achievement_296x128.bin",
+        "bean_pack_notification.svg": OUT / "bean_pack_296x128.bin",
+        "maintenance_warning.svg": OUT / "maintenance_296x128.bin",
+        "achievements_menu.svg": OUT / "achievement_296x128.bin",
+        "achievements_menu_scroll2.svg": OUT / "achievement_296x128.bin",
+        "bean_pack_menu.svg": OUT / "bean_pack_296x128.bin",
+        "bean_pack_menu_scroll2.svg": OUT / "bean_pack_296x128.bin",
+        "maintenance_menu.svg": OUT / "maintenance_296x128.bin",
+        "maintenance_menu_scroll2.svg": OUT / "maintenance_296x128.bin",
+    }
+
+    asset = asset_map.get(name)
+    background = None
+    if name == "main_screen.svg":
+        source = OUT / "pixelart" / "Badger Screen main.png"
+        if source.exists():
+            background = Image.open(source).convert("RGB")
+    elif asset:
+        if asset.exists():
+            background = decode_bin(asset)
+
+    if background is not None:
+        body = body.replace('<rect width="296" height="128" fill="white"/>\n', "", 1)
+
     svg = '<?xml version="1.0" encoding="UTF-8"?>\n'
-    svg += '<svg width="296" height="128" viewBox="0 0 296 128" xmlns="http://www.w3.org/2000/svg">\n'
+    svg += '<svg width="296" height="128" viewBox="0 0 296 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">\n'
+    if background is not None:
+        svg += '<image width="296" height="128" xlink:href="' + png_data_uri(background) + '"/>\n'
     svg += body
     svg += '</svg>\n'
     (OUT / name).write_text(svg, encoding="utf-8")
@@ -179,16 +234,18 @@ save("beanai_status.svg", body)
 
 body = title("beanAI", bean_ai=True)
 body += text(8, 40, "VORHERSAGE", 2)
-body += text(8, 62, "Mo - naechster Tag", 1)
-body += text(8, 90, "2,4 Kaffees", 3)
+body += text(8, 62, "Morgen: 08.12.2026 Di", 1)
+body += text(8, 90, "2 Kaffees", 3)
+body += text(8, 94, "aus Mustersequenzen gelernt", 1)
 body += text(8, 116, "80% Sicherheit", 1)
 save("beanai_prediction.svg", body)
 
 body = title("beanAI", bean_ai=True)
 body += text(8, 40, "DATENBASIS", 2)
 body += text(8, 62, "84 Tage erfasst", 1)
-body += text(8, 86, "Abdeckung: 82%", 2)
-body += text(8, 116, "Tage + Wochentage", 1)
+body += text(8, 86, "Kaffeetage: 68", 1)
+body += text(8, 102, "Tage ohne Kaffee: 16", 1)
+body += text(8, 116, "Wochentage: 7 von 7", 1)
 save("beanai_data.svg", body)
 
 # Achievements
