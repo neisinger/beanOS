@@ -1282,7 +1282,13 @@ Bei korrupten Dateien:
 
 ## 📜 Changelog
 
-### v2.6.1 (Current)
+### v2.7.0 (Current)
+- 📊 **Statistiken**: 7-/30-Tage-Fenster, Gesamtansicht, Wochentags-Auswertung und Bohnenverbrauch
+- 🏆 **Achievements**: Neues 100-Tage-Consistency-Achievement
+- 🧠 **Caching**: Statistikdaten werden nach Logänderungen gezielt invalidiert
+- 🎮 **Navigation**: Erweiterte Seitensteuerung in der Statistikansicht
+
+### v2.6.1
 - 🧠 **Caching**: Screen-Signaturen fuer gezieltes Redraw, weniger Display-Updates
 - 🗃️ **FS**: File-Exists-Cache konsequenter genutzt
 - 🖼️ **Main Screen**: Vollbild-Bitmap-Hintergrund für den Hauptbildschirm (`images/pixelart/main_296x128.bin`)
@@ -1376,7 +1382,7 @@ Beiträge sind willkommen! Bitte öffnen Sie ein Issue oder erstellen Sie einen 
 
 Für eine vollständige Version-History, siehe [Changelog](#-changelog) oben.
 
-**Aktuell:** v2.6.1 - Screen-Cache und FS-Cache
+**Aktuell:** v2.7.0 - Erweiterte Statistiken und 100-Tage-Achievement
 **Stabil:** v2.4.1 - Bitmap Icon System
 
 ---
