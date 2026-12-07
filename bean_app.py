@@ -1898,7 +1898,26 @@ def get_learning_status(cache):
         label = "Sehr aussagekräftig"
 
     detail = str(tracking_days) + " Tage erfasst"
-    return score, label, detail
+
+    target_weekday = (weekday_of_date(ordinal_to_date(cache["today_ordinal"])) + 1) % 7
+    matching_values = []
+    for ord_value in range(cache["today_ordinal"] - 28, cache["today_ordinal"]):
+        date_str = ordinal_to_date(ord_value)
+        if weekday_of_date(date_str) == target_weekday:
+            value = day_totals.get(date_str, 0)
+            matching_values.append(value)
+
+    prediction = 0
+    if matching_values:
+        prediction = sum(matching_values) / len(matching_values)
+
+    confidence = 0
+    if len(matching_values) >= 4:
+        confidence = min(95, 40 + len(matching_values) * 10)
+    elif len(matching_values) >= 2:
+        confidence = 30 + len(matching_values) * 10
+
+    return score, label, detail, prediction, confidence, target_weekday
 
 
 def draw_statistics_view():
@@ -2044,18 +2063,18 @@ def draw_statistics_view():
             display.text("Packung seit -", 8, 104, scale=1)
 
     else:
-        score, label, detail = get_learning_status(cache)
+        score, label, detail, prediction, confidence, target_weekday = get_learning_status(cache)
         display.set_pen(0)
 
-        display.text("beanAI STATUS", 8, 30, scale=2)
-        display.text(detail, 8, 52, scale=1)
+        display.text("beanAI STATUS", 8, 26, scale=2)
+        display.text(detail, 8, 48, scale=1)
 
         level = 1 + score // 20
         level = min(level, 5)
-        display.text("LEVEL " + str(level), 8, 68, scale=2)
+        display.text("LEVEL " + str(level), 8, 64, scale=2)
 
         bar_x = 8
-        bar_y = 92
+        bar_y = 86
         bar_width = 280
         bar_height = 10
         display.rectangle(bar_x, bar_y, bar_width, bar_height)
@@ -2066,12 +2085,14 @@ def draw_statistics_view():
         if fill_width > 0:
             display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
 
-        display.text(label, 8, 104, scale=2)
+        display.text(label, 8, 100, scale=2)
 
-        next_score = ((score // 20) + 1) * 20
-        if next_score > 100:
-            next_score = 100
-        display.text("naechstes Ziel: " + str(next_score) + "%".replace(" ", ""), 8, 114, scale=1)
+        if confidence >= 30:
+            day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+            display.text("Vorhersage " + day_names[target_weekday] + ": " + str(round_one(prediction)).replace('.', ',') + " Kaffee", 8, 112, scale=1)
+            display.text(str(confidence) + "% sicher  - Muster aktiv", 8, 124, scale=1)
+        else:
+            display.text("Sammle weitere Muster...", 8, 112, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
