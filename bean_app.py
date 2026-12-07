@@ -1864,7 +1864,119 @@ def get_statistics_window_values(cache):
     return cache["window_all"]
 
 
+def load_drink_history(cache):
+    today_ord = cache["today_ordinal"]
+    start_ord = today_ord - 168
+    values = {}
+
+    if not file_exists(log_file):
+        return values
+
+    try:
+        with open(log_file, "r") as file:
+            for line in file:
+                parts = line.strip().split(",")
+                if len(parts) < 3:
+                    continue
+                if parts[1].startswith("WARTUNG:") or parts[1].startswith("NEUE_PACKUNG:"):
+                    continue
+                ord_value = date_to_ordinal(parts[0])
+                if ord_value is None or ord_value < start_ord or ord_value >= today_ord:
+                    continue
+                espresso = int(parts[1]) if parts[1].isdigit() else 0
+                cappuccino = int(parts[2]) if parts[2].isdigit() else 0
+                other = 0
+                for i in range(3, 3 + len(drink_menu_options)):
+                    if i < len(parts) and parts[i].isdigit():
+                        other += int(parts[i])
+                values[ord_value] = espresso + cappuccino + other
+    except Exception as e:
+        debug("DEBUG: Drink prognosis CSV error: " + str(e))
+
+    return values
+
+
+def median_integer(values):
+    if not values:
+        return None
+    ordered = sorted(values)
+    count = len(ordered)
+    middle = count // 2
+    if count % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle] + 1) // 2
+
+
+def base_drink_prediction(target_ord, values):
+    target_weekday = weekday_of_date(ordinal_to_date(target_ord))
+    prior_values = []
+    for history_ord in range(target_ord - 56, target_ord, 7):
+        if history_ord in values and weekday_of_date(ordinal_to_date(history_ord)) == target_weekday:
+            prior_values.append(values[history_ord])
+            if len(prior_values) >= 8:
+                break
+
+    if len(prior_values) >= 3:
+        return median_integer(prior_values)
+
+    previous_week = target_ord - 7
+    if previous_week in values:
+        return max(0, int(values[previous_week]))
+
+    return None
+
+
 def get_learning_status(cache):
+    tracking_days = cache["tracking_days"]
+    target_ord = cache["today_ordinal"]
+    values = load_drink_history(cache)
+
+    weekday_has_data = [False] * 7
+    for ord_value in values:
+        weekday = weekday_of_date(ordinal_to_date(ord_value))
+        if 0 <= weekday < 7:
+            weekday_has_data[weekday] = True
+
+    used_days = len(values)
+    coverage = used_days * 100 // 168
+    history_score = min(tracking_days * 100 // 84, 100)
+    weekday_score = len([used for used in weekday_has_data if used]) * 100 // 7
+
+    mae_sum = 0
+    backtest_count = 0
+    for test_ord in range(target_ord - 28, target_ord):
+        actual = values.get(test_ord)
+        if actual is None:
+            continue
+        predicted = base_drink_prediction(test_ord, values)
+        if predicted is None:
+            continue
+        mae_sum += abs(predicted - actual)
+        backtest_count += 1
+
+    base_mae = mae_sum / backtest_count if backtest_count else None
+    quality_score = max(0, 100 - int(base_mae * 12)) if base_mae is not None else 0
+    score = (history_score * 35 + coverage * 20 + weekday_score * 15 + quality_score * 30) // 100
+
+    if score < 25:
+        label = "Erste Daten"
+    elif score < 50:
+        label = "Muster entstehen"
+    elif score < 75:
+        label = "Aussagekräftig"
+    else:
+        label = "Sehr aussagekräftig"
+
+    detail = str(tracking_days) + " Tage erfasst"
+    tomorrow = target_ord + 1
+    target_weekday = weekday_of_date(ordinal_to_date(tomorrow))
+    prediction = base_drink_prediction(tomorrow, values)
+    method = "Einfache Schätzung" if prediction is not None else "Zu wenig Daten"
+
+    return score, label, detail, prediction, base_mae, backtest_count, target_weekday, method
+
+
+def get_learning_status_legacy(cache):
     tracking_days = cache["tracking_days"]
     day_totals = cache["day_totals"]
 
@@ -1938,6 +2050,9 @@ def get_learning_status(cache):
 
     target_ordinal = cache["today_ordinal"] + 1
     target_weekday = weekday_of_date(ordinal_to_date(target_ordinal))
+
+    prediction = base_drink_prediction(target_ordinal, values)
+    method = "Einfache Schätzung" if prediction is not None else "Zu wenig Daten"
 
     def context_at(ord_value):
         def lag(days):
@@ -2015,31 +2130,7 @@ def get_learning_status(cache):
         model_votes[value] = model_votes.get(value, 0) + weight * 3
     model_votes[trend_prediction] = model_votes.get(trend_prediction, 0) + max(1, sequence_support // 20)
 
-    prediction = 0
-    if model_votes:
-        max_vote = max(model_votes.values())
-        candidates = [value for value, weight in model_votes.items() if weight == max_vote]
-        prediction = min(candidates)
-
-    observed_matches = sequence_support + transition_support
-    model_confidence = 0
-    if observed_matches >= 500:
-        leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
-        model_confidence = min(95, 35 + leading // 2)
-    elif observed_matches >= 100:
-        leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
-        model_confidence = min(75, 25 + leading // 2)
-    elif observed_matches >= 20:
-        model_confidence = 20
-
-    profile_confidence = min(95, score)
-    if model_confidence > 0:
-        confidence = (model_confidence * 60 + profile_confidence * 40) // 100
-        confidence = min(95, confidence)
-    else:
-        confidence = 0
-
-    return score, label, detail, prediction, confidence, target_weekday
+    return score, label, detail, prediction, base_mae, backtest_count, target_weekday, method
 
 
 def draw_statistics_view():
@@ -2209,7 +2300,7 @@ def draw_statistics_view():
             display.text("Packung seit -", 8, 104, scale=1)
 
     elif statistics_page in (3, 4, 5):
-        score, label, detail, prediction, confidence, target_weekday = get_learning_status(cache)
+        score, label, detail, prediction, base_mae, backtest_count, target_weekday, method = get_learning_status(cache)
         display.set_pen(0)
 
         if statistics_page == 3:
@@ -2238,14 +2329,18 @@ def draw_statistics_view():
             tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
             display.text("VORHERSAGE", 8, 26, scale=2)
             display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
-            if confidence >= 30:
+            if prediction is not None:
                 display.text(str(prediction) + " Kaffees", 8, 68, scale=3)
-                display.text("aus Mustersequenzen gelernt", 8, 94, scale=1)
-                display.text(str(confidence) + "% Sicherheit", 8, 112, scale=1)
+                display.text(method, 8, 94, scale=1)
+                if base_mae is not None:
+                    mae_text = str(round_one(base_mae)).replace('.', ',')
+                    display.text("Ø Fehler im Rücktest: " + mae_text + " | " + str(backtest_count) + " Tage", 8, 112, scale=1)
+                else:
+                    display.text("Vergleiche: 0 Tage", 8, 112, scale=1)
             else:
-                display.text("Noch zu wenig", 8, 68, scale=2)
-                display.text("Mind. 20 Muster", 8, 94, scale=1)
-                display.text("0% Sicherheit", 8, 112, scale=1)
+                display.text("Zu wenig Daten", 8, 68, scale=2)
+                display.text(method, 8, 94, scale=1)
+                display.text("Vergleiche: " + str(backtest_count) + " Tage", 8, 112, scale=1)
 
         else:
             used_days = len([value for value in cache["day_totals"].values() if value > 0])
