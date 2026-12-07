@@ -1889,13 +1889,13 @@ def get_learning_status(cache):
     score = (history_score * 50 + coverage * 30 + weekday_score * 20) // 100
 
     if score < 25:
-        label = "Startphase"
+        label = "Erste Daten"
     elif score < 50:
-        label = "Lernt"
+        label = "Muster entstehen"
     elif score < 75:
-        label = "Gute Basis"
+        label = "Aussagekräftig"
     else:
-        label = "Gut gelernt"
+        label = "Sehr aussagekräftig"
 
     detail = str(tracking_days) + " Tage erfasst"
     return score, label, detail
@@ -1918,8 +1918,11 @@ def draw_statistics_view():
         start_text = "seit --.--.----"
     display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 2, 2)
 
-    titles = ("Gesamt", "Wochentage", "Bohnen", "beanAI")
-    display.text(titles[statistics_page], 10, 2)
+    if statistics_page == 3:
+        display.text("beanAI", 10, 2)
+    else:
+        titles = ("Gesamt", "Wochentage", "Bohnen")
+        display.text(titles[statistics_page], 10, 2)
 
     display.set_pen(0)
     display.rectangle(0, 20, WIDTH, HEIGHT - 20)
@@ -1936,7 +1939,7 @@ def draw_statistics_view():
             window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
             display.text(window_name, 8, 25, scale=1)
             display.text(f"ca. {average:.1f} Getränke/Tag", 8, 43, scale=2)
-            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 68, scale=1)
+            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 60, scale=1)
 
             espresso = 0
             cappuccino = 0
@@ -1949,8 +1952,8 @@ def draw_statistics_view():
 
             espresso_per_day = espresso / len(values) if len(values) > 0 else 0
             cappuccino_per_day = cappuccino / len(values) if len(values) > 0 else 0
-            display.text("Espresso: " + str(espresso) + " (" + str(round_one(espresso_per_day)).replace('.', ',') + "/Tag)", 8, 89, scale=1)
-            display.text("Cappuccino: " + str(cappuccino) + " (" + str(round_one(cappuccino_per_day)).replace('.', ',') + "/Tag)", 8, 109, scale=1)
+            display.text("Espresso: " + str(espresso) + " (" + str(round_one(espresso_per_day)).replace('.', ',') + "/Tag)", 8, 82, scale=1)
+            display.text("Cappuccino: " + str(cappuccino) + " (" + str(round_one(cappuccino_per_day)).replace('.', ',') + "/Tag)", 8, 102, scale=1)
 
     elif statistics_page == 1:
         if not values:
@@ -2034,18 +2037,17 @@ def draw_statistics_view():
         if pack_starts:
             display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 94, scale=1)
             if completed:
-                display.text("[Schätzung] Prognose ab 1. Packung", 8, 116, scale=1)
+                display.text("[Schätzung] ab 1. Packung", 8, 108, scale=1)
             else:
-                display.text("Prognose ab 1. Packung", 8, 116, scale=1)
+                display.text("Prognose ab 1. Packung", 8, 108, scale=1)
         else:
             display.text("Packung seit -", 8, 104, scale=1)
 
     else:
         score, label, detail = get_learning_status(cache)
-        display.text("beanAI", 8, 28, scale=2)
-        display.text(detail, 8, 54, scale=1)
-        display.text("Bewertung: " + str(score) + "%", 8, 72, scale=2)
-        display.text(label, 8, 94, scale=2)
+        display.text(detail, 8, 42, scale=1)
+        display.text("Status:", 8, 68, scale=1)
+        display.text(label, 8, 82, scale=2)
         display.text("Basis: Tage + Wochentage", 8, 118, scale=1)
 
     if statistics_page in (0, 1):
