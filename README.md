@@ -339,14 +339,25 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 - USB-Kabel für Geräteverbindung
 
 ### Installationsschritte
-1. Verbinden Sie Ihr Badger2040 über USB mit Ihrem Computer
-2. Öffnen Sie Thonny IDE und stellen Sie sicher, dass das Gerät erkannt wird
-3. Kopieren Sie die Dateien `main.py`, `bean_app.mpy`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dem Badger2040
-4. Optional: Falls Sie die Wartungsintervalle anpassen möchten, kopieren Sie zusätzlich `maintenance_config.json` in dasselbe Verzeichnis
-5. Für Main- und Sleep-Hintergrund zusätzlich `images/pixelart/main_296x128.bin` und `images/pixelart/sleep_296x128.bin` nach `images/pixelart/` auf dem Badger kopieren
-6. Starten Sie das Gerät neu oder führen Sie `main.py` aus
+1. Verbinden Sie Ihr Badger2040 über USB mit Ihrem Computer.
+2. Öffnen Sie Thonny IDE und stellen Sie sicher, dass das Gerät als MicroPython-Gerät erkannt wird.
+3. Kopieren Sie `main.py`, `bean_app.mpy`, `ui_bitmaps.py` und `icon_bitmaps.py` in das Hauptverzeichnis des Badger2040.
+4. Kopieren Sie `images/pixelart/bootscreen_296x128.bin` nach `/images/pixelart/bootscreen_296x128.bin` auf dem Badger2040.
+5. Kopieren Sie die optionalen Hintergründe `images/pixelart/main_296x128.bin` und `images/pixelart/sleep_296x128.bin` nach `/images/pixelart/` auf dem Gerät.
+6. Optional: Kopieren Sie `maintenance_config.json` für individuelle Wartungsintervalle in das Hauptverzeichnis.
+7. Entfernen Sie eine vorhandene `bean_app.py`, falls sie auf dem Gerät liegt. Die laufende Anwendung verwendet `bean_app.mpy`.
+8. Starten Sie das Gerät neu oder führen Sie `main.py` aus.
 
-**Das war's!** `main.py` lädt die Bitmap-Assets aus `ui_bitmaps.py` und `icon_bitmaps.py`; `maintenance_config.json` ist nur optional und überschreibt die Standard-Wartungsintervalle.
+Beim Start zeigt `main.py` zuerst die 296x128-Bootsplash-Bitmap. Danach lädt es `bean_app.mpy`, das die eigentliche beanOS-Anwendung enthält.
+
+### Empfohlener Testablauf
+1. Nach dem Neustart muss der Bootscreen mit der beanOS-Grafik erscheinen.
+2. Anschließend müssen Hauptbildschirm, Datum und die drei Getränke-Zähler sichtbar sein.
+3. Mit UP/DOWN den Getränke-Counterbereich verlassen und das Menü öffnen.
+4. Statistiken öffnen: Die erste Seite sollte `beanAI` zeigen.
+5. UP/DOWN wechselt durch beanAI, Gesamt, Wochentage und Bohnen.
+6. Auf Gesamt bzw. Wochentage wechseln A/B zwischen 7 Tagen, 30 Tagen und Gesamt.
+7. C verlässt die Statistikansicht auf jeder Statistikseite.
 
 ### Sichere Aktualisierung auf v2.7.0
 1. Laden Sie das Quellarchiv des Releases herunter: https://github.com/neisinger/beanOS/releases/tag/v2.7.0
@@ -361,10 +372,12 @@ Falls eine Aktualisierung fehlschlägt, können Sie die gesicherten Nutzerdaten 
 ### Erforderliche Dateien
 - **main.py** - Kleiner Lade-Bootstrap
 - **bean_app.mpy** - Vorkompilierte Hauptanwendung (MicroPython-Bytecode)
+- **bean_app.py** *(nur Entwicklung)* - Quelltext der Hauptanwendung, nicht auf das Gerät kopieren
 - **ui_bitmaps.py** - UI- und Benachrichtigungs-Bitmaps
 - **icon_bitmaps.py** - Icon-Definitionen für Achievements und Menüelemente
 - **images/pixelart/main_296x128.bin** - Vollbild-Hintergrund für den Hauptbildschirm
 - **images/pixelart/sleep_296x128.bin** - Vollbild-Hintergrund für den Sleep-Modus
+- **images/pixelart/bootscreen_296x128.bin** - Bootsplash-Bitmap für 296x128 Pixel
 - **maintenance_config.json** *(optional)* - Anpassbare Wartungsintervalle
 
 ### Automatisch generierte Dateien
