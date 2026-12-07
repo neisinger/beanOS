@@ -1488,7 +1488,7 @@ def weekday_of_date(date_str):
     ordinal = date_to_ordinal(date_str)
     if ordinal is None:
         return -1
-    return (ordinal + 5) % 7
+    return (ordinal - 1) % 7
 
 
 def clamp(value, minimum, maximum):
@@ -1884,9 +1884,46 @@ def get_learning_status(cache):
 
     used_days = len([value for value in tracked_values if value > 0])
     coverage = used_days * 100 // len(tracked_values) if tracked_values else 0
-    history_score = min(tracking_days * 100 // 56, 100)
+    history_score = min(tracking_days * 100 // 84, 100)
     weekday_score = len([used for used in weekday_has_data if used]) * 100 // 7
-    score = (history_score * 50 + coverage * 30 + weekday_score * 20) // 100
+
+    backtest_correct = 0
+    backtest_close = 0
+    backtest_count = 0
+    first_backtest_ord = max(cache["first_date"] and date_to_ordinal(cache["first_date"]) or 1,
+                             cache["today_ordinal"] - 84)
+    for test_ord in range(first_backtest_ord + 14, cache["today_ordinal"]):
+        actual = day_totals.get(ordinal_to_date(test_ord), 0)
+        test_weekday = weekday_of_date(ordinal_to_date(test_ord))
+        recent_same = []
+        for history_ord in range(test_ord - 84, test_ord):
+            if weekday_of_date(ordinal_to_date(history_ord)) == test_weekday:
+                recent_same.append(day_totals.get(ordinal_to_date(history_ord), 0))
+        if not recent_same:
+            continue
+
+        frequency = {}
+        for value in recent_same:
+            whole_value = int(value)
+            frequency[whole_value] = frequency.get(whole_value, 0) + 1
+        max_count = max(frequency.values())
+        candidates = [value for value, count in frequency.items() if count == max_count]
+        predicted = min(candidates)
+
+        backtest_count += 1
+        if predicted == actual:
+            backtest_correct += 1
+        elif abs(predicted - actual) <= 1:
+            backtest_close += 1
+
+    if backtest_count > 0:
+        exact_score = backtest_correct * 100 // backtest_count
+        close_score = (backtest_correct + backtest_close) * 100 // backtest_count
+        quality_score = (exact_score * 70 + close_score * 30) // 100
+    else:
+        quality_score = 0
+
+    score = (history_score * 35 + coverage * 20 + weekday_score * 15 + quality_score * 30) // 100
 
     if score < 25:
         label = "Erste Daten"
@@ -1985,15 +2022,22 @@ def get_learning_status(cache):
         prediction = min(candidates)
 
     observed_matches = sequence_support + transition_support
-    confidence = 0
+    model_confidence = 0
     if observed_matches >= 500:
         leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
-        confidence = min(95, 35 + leading // 2)
+        model_confidence = min(95, 35 + leading // 2)
     elif observed_matches >= 100:
         leading = model_votes.get(prediction, 0) * 100 // max(1, sum(model_votes.values()))
-        confidence = min(75, 25 + leading // 2)
+        model_confidence = min(75, 25 + leading // 2)
     elif observed_matches >= 20:
-        confidence = 20
+        model_confidence = 20
+
+    profile_confidence = min(95, score)
+    if model_confidence > 0:
+        confidence = (model_confidence * 60 + profile_confidence * 40) // 100
+        confidence = min(95, confidence)
+    else:
+        confidence = 0
 
     return score, label, detail, prediction, confidence, target_weekday
 
@@ -2012,7 +2056,7 @@ def draw_statistics_view():
     if statistics_page in (3, 4, 5):
         display.text("beanAI", 10, 2)
         date_text = format_date(time.localtime(current_date))
-        date_x = WIDTH - display.measure_text(date_text, 1) - 6
+        date_x = WIDTH - display.measure_text(date_text, 1) - 49
         display.text(date_text, date_x, 2)
     else:
         titles = ("Getränke", "Wochentage", "Bohnen")
@@ -2169,7 +2213,7 @@ def draw_statistics_view():
         display.set_pen(0)
 
         if statistics_page == 3:
-            level = min(1 + score // 20, 5)
+            level = min(5, 1 + score // 20)
             display.text("beanAI STATUS", 8, 26, scale=2)
             display.text(label, 8, 48, scale=1)
             display.text(detail, 8, 64, scale=1)
@@ -2200,7 +2244,7 @@ def draw_statistics_view():
                 display.text(str(confidence) + "% Sicherheit", 8, 112, scale=1)
             else:
                 display.text("Noch zu wenig", 8, 68, scale=2)
-                display.text("Mind. 2 gleiche Tage", 8, 94, scale=1)
+                display.text("Mind. 20 Muster", 8, 94, scale=1)
                 display.text("0% Sicherheit", 8, 112, scale=1)
 
         else:

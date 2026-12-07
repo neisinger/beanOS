@@ -1,63 +1,93 @@
-# beanOS // FIELD MANUAL
+<div align="center">
 
-> `CONSUMPTION OS 02.7` · `BADGER2040` · `LOCAL NODE`
->
-> Kaffee tracking. Wartungssignale. Musteranalyse. Direkt auf dem 1-Bit E-Ink Grid.
+```text
+██████╗ ███████╗ █████╗ ███╗   ██╗ ██████╗ ███████╗
+██╔══██╗██╔════╝██╔══██╗████╗  ██║██╔═══██╗██╔════╝
+██████╔╝█████╗  ███████║██╔██╗ ██║██║   ██║███████╗
+██╔══██╗██╔══╝  ██╔══██║██║╚██╗██║██║   ██║╚════██║
+██████╔╝███████╗██║  ██║██║ ╚████║╚██████╔╝███████║
+╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
+
+        CONSUMPTION OS // BADGER2040 // NODE 02.7
+```
+
+**Lokales Kaffee-Tracking. Wartungssignale. Mustererkennung.**
+
+[![License](https://img.shields.io/badge/LICENSE-GPLv3-00A3FF.svg)](LICENSE)
+[![MicroPython](https://img.shields.io/badge/RUNTIME-MICROPYTHON-00C853.svg)](https://micropython.org/)
+[![Hardware](https://img.shields.io/badge/HARDWARE-BADGER2040-FF6D00.svg)](https://shop.pimoroni.com/products/badger-2040)
+[![Display](https://img.shields.io/badge/DISPLAY-296×128_1--BIT-111111.svg)](#-hardware)
 
 ![beanOS Hauptbildschirm](images/main_screen.svg)
 
-[![License](https://img.shields.io/badge/LICENSE-GPLv3-blue.svg)](LICENSE)
-[![Runtime](https://img.shields.io/badge/RUNTIME-MICROPYTHON-green.svg)](https://micropython.org/)
-[![Hardware](https://img.shields.io/badge/HARDWARE-BADGER2040-orange.svg)](https://shop.pimoroni.com/products/badger-2040)
+</div>
 
 ---
 
-## `01 // SYSTEMSTATE`
+## ◈ NETWORK IDENT
 
-beanOS ist ein lokales Kaffee-Tracking-System für den Pimoroni Badger2040. Betrieb, Datenanalyse und Benutzeroberfläche laufen auf dem Gerät. Keine Cloud. Kein Account. Keine Telemetrie.
-
-**Aktive Module**
+`beanOS` ist ein Offline-Betriebssystem für Kaffeeverbrauch auf dem Pimoroni Badger2040. Alle Daten bleiben auf dem Gerät. Keine Cloud. Kein Account. Keine Live-Telemetrie.
 
 ```text
-ESPRESSO  █ Espresso- und Cappuccino-Zähler
-GETRAENKE █ Sechs zusätzliche Getränketypen
-STATISTIK █ 7 Tage / 30 Tage / Gesamt
-WOCHENTAG █ Durchschnittliche Tagesmuster
-BOHNEN    █ Packung, Verbrauch und Restdauer
-ACHIEVE   █ Meilensteine und Streaks
-WARTUNG   █ Zeit- und nutzungsbasierte Signale
-BATTERY   █ VSYS/VREF-Messung und USB-Erkennung
-beanAI    █ Lokales Mehrmodell für die Folgevorsage
+┌─────────────────────────────── SYSTEM STATE ───────────────────────────────┐
+│ HARDWARE   BADGER2040 / RP2040 / 296×128 E-Ink                            │
+│ RUNTIME    MicroPython                                                       │
+│ CORE       Espresso · Cappuccino · Zusatzgetränke · Wartung · Achievements │
+│ INTEL      Lokales beanAI Mehrmodell / 84-Tage-Kontext                     │
+│ STORAGE    CSV / JSON / Text                                                │
+│ NETWORK    NONE                                                             │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Display:** 296 × 128 Pixel, 1-Bit E-Ink
+---
 
-**Eingabe:** A / B / C / UP / DOWN
+## ◈ TABLE OF CONTENTS
 
-**Speicher:** lokale CSV-, JSON- und Textdateien
+```text
+[01]  BOOT SEQUENCE       → 00–01
+[02]  INSTALLATION        → 02
+[03]  BUTTON INTERFACE    → 03
+[04]  STATISTICS MATRIX   → 04
+[05]  beanAI CORE         → 05
+[06]  DATA VAULT          → 06
+[07]  SCREEN ARCHIVE      → 07
+[08]  SYSTEM ARCHITECTURE → 08
+[09]  DEVELOPER TERMINAL  → 09
+[10]  FAILURE PROTOCOL    → 10
+```
+
+- [Hardware](#-hardware)
+- [Installation](#-installation)
+- [Bedienung](#-bedienung)
+- [Statistiksystem](#-statistiksystem)
+- [beanAI](#-beanai)
+- [Lokale Dateien](#-lokale-dateien)
+- [Screen Archive](#-screen-archive)
+- [Systemarchitektur](#-systemarchitektur)
+- [Entwicklung](#-entwicklung)
+- [Fehlerdiagnose](#-fehlerdiagnose)
 
 ---
 
-## `02 // SCHNELLPFAD`
+## ◈ HARDWARE
 
-- [Installation](#03--installation)
-- [Gerät starten](#04--gerat-starten)
-- [Bedienung](#05--bedienung)
-- [Statistiken](#06--statistiknetz)
-- [beanAI](#07--beanai-prediction-core)
-- [Datenbank](#08--lokale-datenbank)
-- [Assets](#09--bild-und-signalarchiv)
-- [Architektur](#10--systemarchitektur)
-- [Entwicklung](#11--entwicklerterminal)
-- [Fehleranalyse](#12--fehleranalyse)
+| NODE | SPEC |
+|---|---|
+| DISPLAY | Pimoroni Badger2040, 296 × 128, 1-Bit E-Ink |
+| RUNTIME | MicroPython |
+| INPUT | A / B / C / UP / DOWN |
+| BATTERY | VSYS ADC29 + VREF ADC28 |
+| USB | GPIO24 USB-Erkennung |
+| STORAGE | Lokale Dateiablage |
+| NETWORK | Nicht erforderlich |
 
 ---
 
-## `03 // INSTALLATION`
+## ◈ INSTALLATION
 
-### Pflichtpaket
+### 01 // FLASHE DAS PROGRAMM
 
-Übertrage diese Dateien in dasselbe Root-Verzeichnis des Badger2040:
+Übertrage diese Dateien in dasselbe Root-Verzeichnis:
 
 ```text
 main.py
@@ -66,9 +96,9 @@ ui_bitmaps.py
 icon_bitmaps.py
 ```
 
-`bean_app.py` ist die Quellversion. Auf dem Gerät wird vorzugsweise `bean_app.mpy` ausgeführt.
+`bean_app.py` ist die Quellfassung. Auf dem Gerät läuft das vorkompilierte `bean_app.mpy`.
 
-### Optionales Bildarchiv
+### 02 // MOUNT DAS ARCHIV
 
 ```text
 images/bootscreen_296x128.bin
@@ -79,71 +109,62 @@ images/bean_pack_296x128.bin
 images/maintenance_296x128.bin
 ```
 
-Die Anwendung sucht zusätzlich Legacy-Pfade unter `images/pixelart/`.
+Die Suchroutine erkennt auch ältere Pfade unter `images/pixelart/`.
 
-### Bootprobe
-
-Eine gültige Bitmap hat die folgenden Signale:
+### 03 // VALIDATE BOOT IMAGE
 
 ```text
-Auflösung: 296 × 128
-Zeilenbreite: 37 Bytes
-Gesamtgröße: 4736 Bytes
-Format: 1-Bit, MSB-first
+DIMENSION     296 × 128
+BYTES / ROW   37
+TOTAL         4736
+FORMAT        1-Bit / MSB-first
 ```
 
-Falls kein Bild gefunden wird, zeigt `main.py` einen Text-Fallback.
+Wenn keine Bootsplash-Datei gefunden wird, startet `main.py` mit einem Text-Fallback.
 
 ---
 
-## `04 // GERÄT STARTEN`
+## ◈ BOOT SEQUENCE
 
 ```text
 POWER ON
-  │
-  ├─ main.py initialisiert Badger2040
-  ├─ Bootsplash wird zeilenweise gelesen
-  ├─ GC sammelt Speicher vor dem App-Laden
-  └─ bean_app.mpy übernimmt die Laufzeit
+   │
+   ├─[A] HARDWARE INITIALIZATION
+   │       badger2040 + display + battery pins
+   │
+   ├─[B] BOOT FRAME
+   │       bootscreen_296x128.bin wird zeilenweise geladen
+   │
+   ├─[C] MEMORY CLEAN
+   │       gc.collect() vor App-Import
+   │
+   └─[D] KERNEL HANDOFF
+           import bean_app / bean_app.mpy
 ```
 
-Beim Import werden große Bitmap-Puffer vermieden. UI und Icondaten werden nur bei Bedarf geladen.
-
-### Neustart
-
-Nach einem Update Geräte-Neustart ausführen. Lokale Nutzerdaten dürfen dabei erhalten bleiben:
-
-```text
-kaffee_log.csv
-current_date.txt
-current_counts.txt
-achievements.json
-maintenance_status.json
-```
+Die Anwendung importiert Bitmap- und Icon-Daten nur dann, wenn sie gebraucht werden.
 
 ---
 
-## `05 // BEDIENUNG`
+## ◈ BEDIENUNG
 
-### Hauptbildschirm
+### MAIN SCREEN
 
-| Taste | Funktion |
+| KEY | COMMAND |
 |---|---|
 | `A` | Espresso +1 |
 | `B` | Cappuccino +1 |
 | `C` | Zusatzgetränke-Menü |
 | `UP` | Hauptmenü öffnen |
-| `DOWN` | Aktuelles Datum um einen Tag erhöhen |
+| `DOWN` | Datum um einen Tag erhöhen |
 
-### Hauptmenü
+### MENU ROUTING
 
-| Taste | Funktion |
+| KEY | COMMAND |
 |---|---|
 | `UP / DOWN` | Auswahl bewegen |
-| `A` | Eintrag öffnen |
+| `A` | Node öffnen |
 | `C` | Menü verlassen |
-
-**Menünodes:**
 
 ```text
 00  BOHNEN
@@ -155,17 +176,13 @@ maintenance_status.json
 06  INFORMATION
 ```
 
-### Untermenüs
-
-UP/DOWN bewegt Optionen. A bestätigt. C verlässt den Untermodus.
-
 ---
 
-## `06 // STATISTIKNETZ`
+## ◈ STATISTIKSYSTEM
 
-Die Statistikansicht besitzt sechs Nodes:
+Die Statistikansicht besitzt sechs Seiten:
 
-| Page | Modul |
+| PAGE | MODULE |
 |---|---|
 | `00` | Getränke |
 | `01` | Wochentage |
@@ -174,152 +191,150 @@ Die Statistikansicht besitzt sechs Nodes:
 | `04` | beanAI Vorhersage |
 | `05` | beanAI Datenbasis |
 
-UP/DOWN scrollt durch alle sechs Seiten.
+```text
+UP / DOWN  →  PAGE +1 / PAGE -1
+A / B      →  ZEITFENSTER auf Seite 00 und 01
+C          →  STATISTIK VERLASSEN
+```
 
-Auf Seite 0 und 1:
-
-- `A` wechselt zum vorherigen Zeitfenster
-- `B` wechselt zum nächsten Zeitfenster
-- `C` verlässt Statistik
+### Zeitfenster
 
 ```text
-7 Tage <-> Gesamt <-> 30 Tage
+7 Tage  →  30 Tage  →  Gesamt  →  7 Tage
 ```
 
 ### Getränke
 
-- Durchschnittliche Getränke pro Tag
+- Durchschnitt pro Tag
 - Tage ohne Kaffee
-- Espresso-Gesamtwert
-- Cappuccino-Gesamtwert
-- Aktuelles Zeitfenster
+- Espresso und Cappuccino
+- gewähltes Zeitfenster
 
 ### Wochentage
 
-Balkendiagramm über Montag bis Sonntag.
-
-Für belastbare Aussagen benötigt die Wochentagsansicht mindestens 28 erfasste Tage. Bei weniger Daten erscheint ein Fortschrittshinweis.
+Vergleicht Montag bis Sonntag als Balkenprofil. Für belastbare 30-Tage-Muster werden mindestens vier Wochen Daten empfohlen.
 
 ### Bohnen
 
-Die Bohnenansicht berechnet aus historischen Tagesdaten und Packungsstarts:
+Berechnet:
 
-- geschätzter Jahresverbrauch
-- geschätzte Gramm pro Getränk
-- geschätzte Dauer einer Packung
-- Datum der aktuellen Packung
-- geschätzte verbleibende Tage
+- geschätzten Jahresverbrauch
+- Gramm pro Getränk
+- durchschnittliche Packungsdauer
+- aktives Packungsdatum
+- geschätzte verbleibende Resttage
 
-Eine einzelne neue Packung liefert noch keine vollständige Verbrauchshistorie. Die Anzeige kennzeichnet solche Werte als Prognose.
+Neue oder unvollständige Packungen werden als offene Prognose gekennzeichnet.
 
 ---
 
-## `07 // beanAI PREDICTION CORE`
+## ◈ beanAI
 
-beanAI ist ein lokales Mehrmodell. Es sendet keine Daten aus und benötigt keine Cloud.
+> `LOCAL PREDICTION CORE / NO CLOUD / NO TELEMETRY`
+
+beanAI ist ein kleines Mehrmodell auf dem Badger2040. Es verwendet keine externe KI und hält keine Nutzerwerte in einem Server.
 
 ### Lernsignale
 
 ```text
-lag 1  // vorheriger Tag
-lag 2  // zweiter Vorgängertag
-lag 7  // gleiche Woche
-lag 14 // doppelte Woche
-roll 7 // 7-Tage-Trendschnitt
-next   // morgiger Wochentag
+LAG 01  vorheriger Tag
+LAG 02  zweiter Vorgängertag
+LAG 07  gleiche Kalenderwoche
+LAG 14  zweite Woche
+ROLL 07  7-Tage-Mittelwert
+WEEKDAY morgen erwarteter Wochentag
+TRANS   Übergang viel → wenig
 ```
 
-Das Modell kombiniert:
+### Modelle
 
-1. Ähnlichkeit historischer Kontextsequenzen
-2. Gelernte Übergänge wie viel → wenig
-3. Aktualitätsgewichtung
-4. Kurzfristigen Trend
-5. Wochentagskontext
+1. Ähnlicher Verlaufskontext
+2. Historische Vorgänger-Nachfolger-Übergänge
+3. Wochentagsmodelle
+4. Kurzfristiger Trend
+5. Aktualitätsgewichtung
 
-Die Ausgabe ist immer eine ganze Kaffeemenge. Der Wert wird nicht aus einem Dezimaldurchschnitt gerundet.
+Die Ausgabe ist eine ganze Kaffeemenge. Es wird kein Dezimalmittelwert gerundet.
 
-### Drei Ausgabeseiten
+### Status-Level
 
-**STATUS**
+Das Level verbindet vier Signale:
 
-- Profilstärke
-- erfasste Tage
-- erfasste Wochentage
-- Level 1–5
+```text
+DATENDAUER       maximale Stufe bei 84 Erfassungstagen
+TAGESABDECKUNG   Anteil der Tage mit Kaffee
+WOCHENTAGE       abgedeckte Tage von Montag bis Sonntag
+QUALITÄT         Backtest-Treffer vergangener Vorhersagen
+```
 
-**VORHERSAGE**
+Ein Backtest simuliert frühere Vorhersagen aus älteren Daten und vergleicht sie mit den später tatsächlichen Tageswerten.
+
+| LEVEL | Bedeutung |
+|---|---|
+| `1` | Erste Daten |
+| `2` | Muster entstehen |
+| `3` | Modell verliert Unsicherheit |
+| `4` | Aussagekräftiges Profil |
+| `5` | Sehr gute Daten- und Modellabdeckung |
+
+Nach 25 Tagen kann das Level abhängig von Datenabdeckung und Backtestqualität bereits bei 3 oder 4 liegen. Es ist keine reine Erfahrungsmonatsstufe.
+
+### Vorhersageausgabe
+
+Die Vorhersage zeigt:
 
 - morgiges Datum
-- Wochentag
+- morgigen Wochentag
 - vorhergesagte ganze Kaffeemenge
 - Sicherheitswert
 
-**DATENBASIS**
+```text
+MORGEN: 08.12.2026 DI
+PROGNOSE: 2 KAFFEES
+SICHERHEIT: XX%
+```
 
-- erfasste Tage
-- Tage mit Kaffee
-- Tage ohne Kaffee
-- abgedeckte Wochentage von 7
+### Datenbasis
 
-Bei wenig Daten ist die Vorhersage niedrig bewertet oder wird als noch nicht belastbar angezeigt.
+Statt abstrakter Abdeckung werden konkrete Werte gezeigt:
+
+```text
+Kaffeetage: XX
+Tage ohne Kaffee: XX
+Wochentage: X von 7
+```
 
 ---
 
-## `08 // LOKALE DATENBANK`
+## ◈ LOKALE DATEIEN
 
-| Datei | Inhalt |
+| FILE | SIGNAL |
 |---|---|
-| `kaffee_log.csv` | Tageszähler, Wartungseinträge, Packungsstarts |
+| `kaffee_log.csv` | Tageswerte, Wartungen, Packungsstarts |
 | `current_date.txt` | aktuelles Gerätedatum |
 | `current_counts.txt` | laufende Tageszähler |
 | `achievements.json` | freigeschaltete Achievements |
-| `maintenance_status.json` | letzte Wartungen und Getränkegrenzen |
+| `maintenance_status.json` | Wartungsstände und Grenzen |
 
-### Schreibschutz
+### Schreibroutine
 
-`safe_write_file()` schreibt zuerst in eine temporäre Datei und bewegt bestehende Daten in ein `.bak`-Backup. Dadurch werden Schreibabbrüche begrenzt.
+`safe_write_file()` verwendet temporäre Dateien und `.bak`-Backups, bevor bestehende Inhalte ersetzt werden.
 
-Bei einem Update:
+**Bei Updates:**
 
-- Nur Programmdateien und Assets überschreiben
-- Nutzerdateien behalten
-- Vor einem Geräte-Reset lokal sichern
+```text
+KEEP  kaffee_log.csv
+KEEP  current_date.txt
+KEEP  current_counts.txt
+KEEP  achievements.json
+KEEP  maintenance_status.json
+```
+
+Nur Programmdateien und Assets überschreiben.
 
 ---
 
-## `09 // BILD- UND SIGNALARCHIV`
-
-### Boot
-
-```text
-images/bootscreen_296x128.bin
-```
-
-### Hauptbildschirm
-
-```text
-images/pixelart/Badger Screen main.png
-images/main_296x128.bin
-```
-
-### Benachrichtigungen
-
-```text
-images/achievement_296x128.bin
-images/bean_pack_296x128.bin
-images/maintenance_296x128.bin
-```
-
-### Ruhemodus
-
-```text
-images/sleep_296x128.bin
-```
-
-Alle Gerätenscreens werden als 296 × 128 gerendert. `.bin`-Dateien werden zeilenweise gelesen, nicht als große Speicherblöcke importiert.
-
-### Screen Archive
+## ◈ SCREEN ARCHIVE
 
 <table>
 <tr>
@@ -328,53 +343,78 @@ Alle Gerätenscreens werden als 296 × 128 gerendert. `.bin`-Dateien werden zeil
 <td width="33%"><img src="images/drink_menu.svg" alt="Getränkemenü"/></td>
 </tr>
 <tr>
+<td align="center">MAIN</td>
+<td align="center">MENU</td>
+<td align="center">DRINKS</td>
+</tr>
+<tr>
 <td width="33%"><img src="images/statistics_view.svg" alt="Getränke"/></td>
 <td width="33%"><img src="images/weekday_statistics.svg" alt="Wochentage"/></td>
 <td width="33%"><img src="images/bean_statistics_view.svg" alt="Bohnen"/></td>
+</tr>
+<tr>
+<td align="center">DRINKS</td>
+<td align="center">WEEK</td>
+<td align="center">BEANS</td>
 </tr>
 <tr>
 <td width="33%"><img src="images/beanai_status.svg" alt="beanAI Status"/></td>
 <td width="33%"><img src="images/beanai_prediction.svg" alt="beanAI Vorhersage"/></td>
 <td width="33%"><img src="images/beanai_data.svg" alt="beanAI Datenbasis"/></td>
 </tr>
+<tr>
+<td align="center">STATUS</td>
+<td align="center">PREDICT</td>
+<td align="center">DATA</td>
+</tr>
 </table>
 
-Weitere Renders:
+Weitere Frames:
 
-- `achievement_notification.svg`
-- `maintenance_warning.svg`
-- `bean_pack_notification.svg`
-- `achievements_menu.svg`
-- `maintenance_menu.svg`
-- `bean_pack_menu.svg`
+```text
+achievement_notification.svg
+maintenance_warning.svg
+bean_pack_notification.svg
+achievements_menu.svg
+maintenance_menu.svg
+bean_pack_menu.svg
+```
+
+Die Renders werden aus echten PNG-/BIN-Assets erzeugt:
+
+```bash
+python3 tools/render_screens.py
+```
 
 ---
 
-## `10 // SYSTEMARCHITEKTUR`
+## ◈ SYSTEMARCHITEKTUR
 
 ```text
-main.py
-  │
-  ├─ Boot-Frame
-  ├─ GC / Speicherinitialisierung
-  └─ Import bean_app.mpy
-
-bean_app.mpy
-  │
-  ├─ Hardware / Buttons
-  ├─ Datenparser und Caches
-  ├─ Statistikmodell
-  ├─ beanAI-Vorhersage
-  ├─ Wartungslogik
-  └─ Achievement-System
-
-Lazy Assets
-  │
-  ├─ ui_bitmaps.py
-  └─ icon_bitmaps.py
+                      ┌────────────────┐
+                      │    main.py     │
+                      │ BOOT / GC / UI │
+                      └───────┬────────┘
+                              │
+                              ▼
+                      ┌────────────────┐
+                      │  bean_app.mpy  │
+                      │ APPLICATION    │
+                      └───────┬────────┘
+                              │ lazy load
+              ┌───────────────┼───────────────┐
+              ▼               ▼               ▼
+       ui_bitmaps.py    icon_bitmaps.py    badger_os
+              │               │               │
+              └───────────────┴───────────────┘
+                              │
+                              ▼
+                 CSV / JSON / DATA CACHE
 ```
 
-### MPY erzeugen
+Der Bootstrap bleibt klein. Die Anwendung wird als vorkompiliertes MicroPython-Modul geladen.
+
+### MPY-Kernel erzeugen
 
 ```bash
 mpy-cross -O2 -o bean_app.mpy bean_app.py
@@ -386,23 +426,13 @@ mpy-cross -O2 -o bean_app.mpy bean_app.py
 python3 -m py_compile main.py bean_app.py tools/render_screens.py
 ```
 
-### Renders erzeugen
-
-```bash
-python3 tools/render_screens.py
-```
-
-Der Render-Generator verwendet echte PNG-/BIN-Hintergrundassets und legt darüber die aktuellen Text- und UI-Ebenen.
-
 ---
 
-## `11 // ENTWICKLERTERMINAL`
+## ◈ ENTWICKLUNG
 
-### Hauptmodule
-
-| Datei | Aufgabe |
+| FILE | MODULE |
 |---|---|
-| `main.py` | minimalistischer Bootstrap |
+| `main.py` | Bootloader und Bootsplash |
 | `bean_app.py` | vollständige Anwendung |
 | `bean_app.mpy` | vorkompiliertes Gerätetarget |
 | `ui_bitmaps.py` | Bitmap-Pfadverwaltung |
@@ -411,57 +441,60 @@ Der Render-Generator verwendet echte PNG-/BIN-Hintergrundassets und legt darübe
 
 ### Neue Statistikseite
 
-1. Seitennummer in der Navigation ergänzen.
-2. Titel in `draw_statistics_view()` hinzufügen.
-3. Datenblock für die Seite implementieren.
-4. UP/DOWN-Grenzen prüfen.
+1. Seitennummer festlegen.
+2. Titel in `draw_statistics_view()` ergänzen.
+3. Datenblock implementieren.
+4. UP/DOWN modulo korrekt setzen.
 5. C-Abbruch erhalten.
-6. Render aktualisieren.
+6. Render-SVG neu generieren.
 
-### Speicherregeln
+### Speicherprotokoll
 
-- Keine großen Bildpuffer beim Modulimport
-- `.bin` zeilenweise laden
-- Daten nur bei Cache-Invalidierung neu einlesen
-- `gc.collect()` nach großen Berechnungen
-- UI nur bei Zustandsänderung neu zeichnen
-
----
-
-## `12 // FEHLERANALYSE`
-
-### Weißer oder leerer Bootscreen
-
-- Ist `images/bootscreen_296x128.bin` vorhanden?
-- Ist die Datei 4736 Bytes groß?
-- Sind 37 Bytes pro Zeile vorhanden?
-- Wird MSB-first verwendet?
-
-### MemoryError beim Laden
-
-- Ist `bean_app.mpy` vorhanden?
-- Wird vor dem Import GC ausgeführt?
-- Werden unnötige große Python-Puffer importiert?
-- Ist das Gerät auf eine ältere Firmware rückgerundet?
-
-### Statistik knallt ab
-
-- Prüfe die Seitennummerierung auf modulo 6.
-- Prüfe Fensterwerte auf `7`, `30` oder `0`.
-- Prüfe CSV-Zeilen auf gültige Ganzzahlen.
-- Prüfe fehlende oder beschädigte Datumseinträge.
-
-### Bildschirm friert ein
-
-- Notification kann eine Eingabe zuerst abfangen.
-- Wartungswarnungen können einen Refresh vorziehen.
-- Der Sleep-Timer pausiert in Statistik- und Achievement-Ansichten.
+```text
+NO  große Bitmap-Puffer beim Import
+NO  vollständiges CSV in eine Liste laden
+YES zeilenweise .bin-Streams
+YES gc.collect() nach großen Berechnungen
+YES UI-Caches nur bei Datenänderung invalidieren
+```
 
 ---
 
-## `13 // DATENSICHERUNG`
+## ◈ FEHLERDIAGNOSE
 
-Vor Firmwarewechsel oder Geräte-Reset:
+### BOOT SIGNAL LOST
+
+- liegt `images/bootscreen_296x128.bin` vor?
+- ist die Datei 4736 Bytes groß?
+- sind 37 Bytes pro Zeile vorhanden?
+- wird MSB-first verwendet?
+
+### MEMORY OVERFLOW
+
+- ist `bean_app.mpy` vorhanden?
+- läuft `gc.collect()` vor dem Import?
+- werden unnötige Bitmap-Puffer geladen?
+- sind Cache-Dateien gültig und nicht korrupt?
+
+### STATISTICS CRASH
+
+- Seitennummer mit modulo 6 prüfen.
+- Zeitfenster nur `7`, `30` oder `0`.
+- CSV-Datumswerte gültig prüfen.
+- beschädigte oder nicht parsbare Logzeilen prüfen.
+
+### DISPLAY NOT REFRESHING
+
+- wurde `update_display()` aufgerufen?
+- blockiert eine Notification den Bildschirm?
+- ist eine Wartungswarnung aktiv?
+- pausiert der Sleep-Timer wegen Statistikansicht?
+
+---
+
+## ◈ DATENSICHERUNG
+
+Vor Firmware- oder Gerätewechsel sichern:
 
 ```text
 kaffee_log.csv
@@ -471,18 +504,29 @@ achievements.json
 maintenance_status.json
 ```
 
-Diese Dateien sind Nutzerdaten und dürfen bei einem Codeupdate nicht aus Repository-Beispielen ersetzt werden.
+Nutzerdaten sind Gerätedaten. Sie dürfen bei einem Codeupdate nicht durch Repository-Beispielwerte ersetzt werden.
 
 ---
 
-## `14 // LIZENZ & AUTHOR`
+## ◈ LICENSE
 
-beanOS steht unter der **GNU GPL v3**. Der vollständige Lizenztext liegt in [LICENSE](LICENSE).
+beanOS steht unter der **GNU GPL v3**.
 
-Entwickelt von **Joao Neisinger**.
+```text
+LICENSE: GNU GENERAL PUBLIC LICENSE VERSION 3
+AUTHOR:  Joao Neisinger
+```
+
+---
+
+<div align="center">
 
 ```text
 TRACK THE COFFEE
 LEARN THE SIGNAL
 MAINTAIN THE MACHINE
 ```
+
+**END OF FIELD MANUAL // beanOS NODE 02.7**
+
+</div>
