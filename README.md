@@ -348,6 +348,16 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 
 **Das war's!** `main.py` lädt die Bitmap-Assets aus `ui_bitmaps.py` und `icon_bitmaps.py`; `maintenance_config.json` ist nur optional und überschreibt die Standard-Wartungsintervalle.
 
+### Sichere Aktualisierung auf v2.7.0
+1. Laden Sie das Quellarchiv des Releases herunter: https://github.com/neisinger/beanOS/releases/tag/v2.7.0
+2. Sichern Sie auf dem Badger2040 mindestens `kaffee_log.csv`, `achievements.json`, `maintenance_status.json`, `current_date.txt` und `current_counts.txt`.
+3. Kopieren Sie aus dem Release nur die Programmdaten: `main.py`, `ui_bitmaps.py`, `icon_bitmaps.py` und bei Bedarf die Dateien in `images/pixelart/`.
+4. Überschreiben Sie dabei keine der in Schritt 2 gesicherten Nutzerdaten-Dateien.
+5. Starten Sie das Gerät neu oder führen Sie die neue `main.py` aus.
+6. Prüfen Sie anschließend kurz `main.py`: Die Versionsanzeige sollte `2.7.0` zeigen.
+
+Falls eine Aktualisierung fehlschlägt, können Sie die gesicherten Nutzerdaten unverändert zurückkopieren und danach die vorherige `main.py` wiederherstellen.
+
 ### Erforderliche Dateien
 - **main.py** - Hauptanwendung
 - **ui_bitmaps.py** - UI- und Benachrichtigungs-Bitmaps
