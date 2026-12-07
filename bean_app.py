@@ -2045,10 +2045,33 @@ def draw_statistics_view():
 
     else:
         score, label, detail = get_learning_status(cache)
-        display.text(detail, 8, 42, scale=1)
-        display.text("Status:", 8, 68, scale=1)
-        display.text(label, 8, 82, scale=2)
-        display.text("Basis: Tage + Wochentage", 8, 118, scale=1)
+        display.set_pen(0)
+
+        display.text("beanAI STATUS", 8, 30, scale=2)
+        display.text(detail, 8, 52, scale=1)
+
+        level = 1 + score // 20
+        level = min(level, 5)
+        display.text("LEVEL " + str(level), 8, 68, scale=2)
+
+        bar_x = 8
+        bar_y = 92
+        bar_width = 280
+        bar_height = 10
+        display.rectangle(bar_x, bar_y, bar_width, bar_height)
+        display.set_pen(15)
+        display.rectangle(bar_x + 1, bar_y + 1, bar_width - 2, bar_height - 2)
+        display.set_pen(0)
+        fill_width = (bar_width - 2) * score // 100
+        if fill_width > 0:
+            display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
+
+        display.text(label, 8, 104, scale=2)
+
+        next_score = ((score // 20) + 1) * 20
+        if next_score > 100:
+            next_score = 100
+        display.text("naechstes Ziel: " + str(next_score) + "%".replace(" ", ""), 8, 114, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
