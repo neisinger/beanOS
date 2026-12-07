@@ -643,7 +643,7 @@ maintenance_history_scroll = 0            # Scroll offset for maintenance histor
 achievement_selected = 0                   # Currently selected achievement
 
 # Statistics page navigation: 0 Gesamt, 1 Wochentage, 2 Bohnen, 3 Lernen
-statistics_page = 0
+statistics_page = 3
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
 statistics_refresh_count = 0
 statistics_cache_key = None
@@ -1935,12 +1935,12 @@ def draw_statistics_view():
         start_text = "seit " + cache["first_date"]
     else:
         start_text = "seit --.--.----"
-    display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 2, 2)
+    display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 6, 2)
 
-    if statistics_page == 3:
+    if statistics_page in (3, 4, 5):
         display.text("beanAI", 10, 2)
     else:
-        titles = ("Gesamt", "Wochentage", "Bohnen")
+        titles = ("Getränke", "Wochentage", "Bohnen")
         display.text(titles[statistics_page], 10, 2)
 
     display.set_pen(0)
@@ -2062,37 +2062,45 @@ def draw_statistics_view():
         else:
             display.text("Packung seit -", 8, 104, scale=1)
 
-    else:
+    elif statistics_page in (3, 4, 5):
         score, label, detail, prediction, confidence, target_weekday = get_learning_status(cache)
         display.set_pen(0)
 
-        display.text("beanAI STATUS", 8, 26, scale=2)
-        display.text(detail, 8, 48, scale=1)
+        if statistics_page == 3:
+            level = min(1 + score // 20, 5)
+            display.text("STATUS", 8, 26, scale=2)
+            display.text(detail, 8, 48, scale=1)
+            display.text("LEVEL " + str(level), 8, 64, scale=2)
 
-        level = 1 + score // 20
-        level = min(level, 5)
-        display.text("LEVEL " + str(level), 8, 64, scale=2)
+            bar_x = 8
+            bar_y = 86
+            bar_width = 280
+            bar_height = 10
+            display.rectangle(bar_x, bar_y, bar_width, bar_height)
+            display.set_pen(15)
+            display.rectangle(bar_x + 1, bar_y + 1, bar_width - 2, bar_height - 2)
+            display.set_pen(0)
+            fill_width = (bar_width - 2) * score // 100
+            if fill_width > 0:
+                display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
 
-        bar_x = 8
-        bar_y = 86
-        bar_width = 280
-        bar_height = 10
-        display.rectangle(bar_x, bar_y, bar_width, bar_height)
-        display.set_pen(15)
-        display.rectangle(bar_x + 1, bar_y + 1, bar_width - 2, bar_height - 2)
-        display.set_pen(0)
-        fill_width = (bar_width - 2) * score // 100
-        if fill_width > 0:
-            display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
+            display.text(label, 8, 100, scale=2)
 
-        display.text(label, 8, 100, scale=2)
-
-        if confidence >= 30:
+        elif statistics_page == 4:
             day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
-            display.text("Vorhersage " + day_names[target_weekday] + ": " + str(round_one(prediction)).replace('.', ',') + " Kaffee", 8, 112, scale=1)
-            display.text(str(confidence) + "% sicher  - Muster aktiv", 8, 124, scale=1)
+            display.text("VORHERSAGE", 8, 30, scale=2)
+            display.text(day_names[target_weekday] + " - naechster Tag", 8, 58, scale=1)
+            if confidence >= 30:
+                display.text(str(round_one(prediction)).replace('.', ',') + " Kaffees", 8, 78, scale=3)
+                display.text(str(confidence) + "% Sicherheit", 8, 112, scale=1)
+            else:
+                display.text("Noch beobachten", 8, 78, scale=2)
+
         else:
-            display.text("Sammle weitere Muster...", 8, 112, scale=1)
+            display.text("DATENBASIS", 8, 30, scale=2)
+            display.text(detail, 8, 58, scale=1)
+            display.text("Abdeckung: " + str(min(score, 100)) + "%", 8, 82, scale=2)
+            display.text("Tage + Wochentage", 8, 112, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
@@ -3121,11 +3129,11 @@ def button_pressed(pin):
                 return
             if display.pressed(BUTTON_B):
                 if statistics_window == 7:
-                    statistics_window = 0
-                elif statistics_window == 30:
-                    statistics_window = 7
-                else:
                     statistics_window = 30
+                elif statistics_window == 30:
+                    statistics_window = 0
+                else:
+                    statistics_window = 7
                 build_statistics_cache()
                 update_display(True)
                 return
