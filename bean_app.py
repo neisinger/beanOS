@@ -1,0 +1,3403 @@
+#!/usr/bin/env python3
+"""
+beanOS - Smart Coffee Consumption Tracker for Badger2040
+========================================================
+
+A comprehensive MicroPython application for tracking coffee consumption with
+gamification features, maintenance reminders, and detailed analytics.
+
+Features:
+- Coffee tracking (Espresso, Cappuccino, 6 additional drinks)
+- Achievement system with 20+ unlockable achievements
+- Smart maintenance reminders with time and usage-based triggers
+- Comprehensive statistics and analytics
+- Bean consumption tracking
+- Daily streak monitoring
+- Automatic data logging to CSV
+
+Hardware Requirements:
+- Pimoroni Badger2040 (RP2040-based e-ink display)
+- MicroPython firmware
+
+File Dependencies:
+- kaffee_log.csv: Coffee consumption data (auto-created)
+- achievements.json: Achievement progress (auto-created)
+- maintenance_status.json: Maintenance tracking (auto-created)
+
+Note: UI and icon bitmap assets are loaded from ui_bitmaps.py and icon_bitmaps.py.
+Maintenance defaults are embedded in this file and can be overridden via maintenance_config.json.
+
+Author: Joao Neisinger
+License: GNU GPLv3
+Version: 2.7.0
+Repository: https://github.com/neisinger/beanOS
+
+This code must not be used by fascists! No code for the AfD or Musk or Trump!
+"""
+
+# Global Variables
+bean_pack_count = 0
+bean_pack_notification_start_time = 0  # Zeit für automatisches Ausblenden
+achievement_notification_start_time = 0  # Zeit für Achievement Auto-Hide
+
+import gc
+gc.collect()
+
+import badger2040, machine, time, json, uos
+import math
+
+try:
+    import badger_os
+except Exception:
+    badger_os = None
+
+def get_notification_bitmap_file(notification_type):
+    try:
+        from ui_bitmaps import get_notification_bitmap_file as loader
+        return loader(notification_type)
+    except Exception:
+        return None
+
+
+def get_sleep_bitmap_file():
+    try:
+        from ui_bitmaps import get_sleep_bitmap_file as loader
+        return loader()
+    except Exception:
+        return None
+
+
+def get_main_bitmap_file():
+    try:
+        from ui_bitmaps import get_main_bitmap_file as loader
+        return loader()
+    except Exception:
+        return None
+
+
+def path_exists(path):
+    try:
+        uos.stat(path)
+        return True
+    except Exception:
+        return False
+
+
+def get_notification_bitmap_fallback_files(notification_type):
+    if notification_type == "achievement":
+        return (
+            "/images/achievement_296x128.bin",
+            "images/achievement_296x128.bin",
+            "/images/achievements_296x128.bin",
+            "images/achievements_296x128.bin",
+            "/images/achievement.bin",
+            "images/achievement.bin",
+        )
+    if notification_type == "bean_pack":
+        return (
+            "/images/bean_pack_296x128.bin",
+            "images/bean_pack_296x128.bin",
+            "/images/beans_296x128.bin",
+            "images/beans_296x128.bin",
+            "/images/beans.bin",
+            "images/beans.bin",
+        )
+    if notification_type == "maintenance":
+        return (
+            "/images/maintenance_296x128.bin",
+            "images/maintenance_296x128.bin",
+            "/images/elektra_296x128.bin",
+            "images/elektra_296x128.bin",
+            "/images/maintenance.bin",
+            "images/maintenance.bin",
+        )
+    return ()
+
+
+def get_main_bitmap_fallback_files():
+    return (
+        "/images/main_296x128.bin",
+        "images/main_296x128.bin",
+        "/images/main.bin",
+        "images/main.bin",
+        "/images/pixelart/main_296x128.bin",
+        "images/pixelart/main_296x128.bin",
+        "/images/pixelart/main.bin",
+        "images/pixelart/main.bin",
+    )
+
+
+def get_sleep_bitmap_fallback_files():
+    return (
+        "/images/sleep_296x128.bin",
+        "images/sleep_296x128.bin",
+        "/images/sleep.bin",
+        "images/sleep.bin",
+        "/images/pixelart/sleep_296x128.bin",
+        "images/pixelart/sleep_296x128.bin",
+        "/images/pixelart/sleep.bin",
+        "images/pixelart/sleep.bin",
+    )
+
+# Battery monitoring for the Badger2040's VSYS input.
+# Badger2040 exposes battery sense on ADC29 and a reference voltage on ADC28
+# (enabled via GPIO27). Reading both avoids incorrect percentages when 3V3 is
+# not exactly 3.3V.
+BATTERY_ADC_PIN = 29
+BATTERY_ADC_CHANNEL = 3
+BATTERY_VREF_ADC_PIN = 28
+BATTERY_VREF_ADC_CHANNEL = 2
+BATTERY_VREF_ENABLE_PIN = 27
+USB_DETECT_PIN = 24
+BATTERY_REFERENCE_VOLTAGE = 1.24
+# Calibration tuned for 2x AAA alkaline (e.g. Energizer Max).
+BATTERY_FULL_VOLTAGE = 3.2
+BATTERY_EMPTY_VOLTAGE = 2.0
+BATTERY_MIN_REASONABLE_VOLTAGE = 1.0
+BATTERY_DIVIDER_FACTOR = 3.0
+BATTERY_SAMPLE_COUNT = 3
+BATTERY_PERCENT_STEP = 5
+BATTERY_PERCENT_CURVE = (
+    (3.20, 100),
+    (3.00, 90),
+    (2.80, 75),
+    (2.60, 50),
+    (2.40, 25),
+    (2.20, 10),
+    (2.00, 0),
+)
+
+
+def sleep_ms(milliseconds):
+    try:
+        time.sleep_ms(milliseconds)
+    except AttributeError:
+        time.sleep(milliseconds / 1000)
+
+
+def read_battery_voltage_from_badger_os():
+    if badger_os is None or not hasattr(badger_os, "get_battery_level"):
+        return None
+    try:
+        battery_value = str(badger_os.get_battery_level()).strip().lower()
+        is_percent_value = battery_value.endswith("%")
+        is_voltage_value = battery_value.endswith("v")
+        if is_percent_value:
+            battery_value = battery_value[:-1]
+        if is_voltage_value:
+            battery_value = battery_value[:-1]
+        battery_level = float(battery_value)
+
+        # BadgerOS values can be:
+        # - 0.0..1.0 fraction
+        # - 0..100 percent
+        # - voltage in volts (e.g. 3.8)
+        # - voltage in millivolts (e.g. 3800)
+        if 1000.0 <= battery_level <= 5000.0:
+            battery_level /= 1000.0
+        if is_percent_value and 0.0 <= battery_level <= 100.0:
+            return BATTERY_EMPTY_VOLTAGE + (battery_level / 100.0) * (BATTERY_FULL_VOLTAGE - BATTERY_EMPTY_VOLTAGE)
+        if is_voltage_value and battery_level >= BATTERY_MIN_REASONABLE_VOLTAGE:
+            return battery_level
+        if 0.0 <= battery_level <= 1.0:
+            battery_level *= 100.0
+        if BATTERY_EMPTY_VOLTAGE <= battery_level <= 5.0:
+            return battery_level
+        if 0.0 <= battery_level <= 100.0:
+            return BATTERY_EMPTY_VOLTAGE + (battery_level / 100.0) * (BATTERY_FULL_VOLTAGE - BATTERY_EMPTY_VOLTAGE)
+        if battery_level < BATTERY_MIN_REASONABLE_VOLTAGE:
+            return None
+        return battery_level
+    except Exception:
+        return None
+
+
+def choose_best_battery_voltage(adc_voltage, os_voltage):
+    if adc_voltage is None:
+        return os_voltage
+    if os_voltage is None:
+        return adc_voltage
+
+    if adc_voltage < BATTERY_EMPTY_VOLTAGE <= os_voltage:
+        return os_voltage
+
+    voltage_gap = abs(adc_voltage - os_voltage)
+    if voltage_gap >= 0.35:
+        adc_in_range = (BATTERY_EMPTY_VOLTAGE - 0.1) <= adc_voltage <= (BATTERY_FULL_VOLTAGE + 0.8)
+        os_in_range = (BATTERY_EMPTY_VOLTAGE - 0.1) <= os_voltage <= (BATTERY_FULL_VOLTAGE + 0.8)
+        if os_in_range and not adc_in_range:
+            return os_voltage
+        if adc_in_range and not os_in_range:
+            return adc_voltage
+        return max(adc_voltage, os_voltage)
+
+    return adc_voltage
+
+
+try:
+    _battery_vref_enable_pin = machine.Pin(BATTERY_VREF_ENABLE_PIN, machine.Pin.OUT)
+    _battery_vref_enable_pin.value(1)
+except Exception:
+    _battery_vref_enable_pin = None
+
+try:
+    _usb_detect_pin = machine.Pin(USB_DETECT_PIN, machine.Pin.IN)
+except Exception:
+    _usb_detect_pin = None
+
+try:
+    if hasattr(machine, "ADC"):
+        try:
+            _battery_adc = machine.ADC(BATTERY_ADC_PIN)
+        except Exception:
+            _battery_adc = machine.ADC(BATTERY_ADC_CHANNEL)
+        try:
+            _battery_vref_adc = machine.ADC(BATTERY_VREF_ADC_PIN)
+        except Exception:
+            _battery_vref_adc = machine.ADC(BATTERY_VREF_ADC_CHANNEL)
+    else:
+        _battery_adc = None
+        _battery_vref_adc = None
+except Exception:
+    _battery_adc = None
+    _battery_vref_adc = None
+
+
+def read_battery_voltage():
+    """Read the current battery voltage from the Pimoroni Badger2040 VSYS ADC input."""
+    os_voltage = read_battery_voltage_from_badger_os()
+    if _battery_adc is None or _battery_vref_adc is None:
+        return os_voltage
+    try:
+        if _battery_vref_enable_pin is not None:
+            _battery_vref_enable_pin.value(1)
+            sleep_ms(5)
+        battery_samples = [_battery_adc.read_u16() for _ in range(BATTERY_SAMPLE_COUNT)]
+        vref_samples = [_battery_vref_adc.read_u16() for _ in range(BATTERY_SAMPLE_COUNT)]
+        raw = sum(battery_samples) // BATTERY_SAMPLE_COUNT
+        vref_raw = sum(vref_samples) // BATTERY_SAMPLE_COUNT
+        if raw <= 0 or vref_raw <= 0:
+            return os_voltage
+        vdd = BATTERY_REFERENCE_VOLTAGE * (65535 / vref_raw)
+        voltage = (raw / 65535) * vdd * BATTERY_DIVIDER_FACTOR
+        if voltage < BATTERY_MIN_REASONABLE_VOLTAGE or voltage > 6.0:
+            voltage = None
+        return choose_best_battery_voltage(voltage, os_voltage)
+    except Exception:
+        return os_voltage
+
+
+def is_usb_power_present():
+    if _usb_detect_pin is None:
+        return False
+    try:
+        return bool(_usb_detect_pin.value())
+    except Exception:
+        return False
+
+
+def get_battery_percent():
+    """Return a battery percent in the range 0..100, or None if no reading is available."""
+    voltage = read_battery_voltage()
+    if voltage is None:
+        return None
+    if voltage <= BATTERY_EMPTY_VOLTAGE:
+        return 0
+    if voltage >= BATTERY_FULL_VOLTAGE:
+        return 100
+
+    for i in range(len(BATTERY_PERCENT_CURVE) - 1):
+        upper_v, upper_percent = BATTERY_PERCENT_CURVE[i]
+        lower_v, lower_percent = BATTERY_PERCENT_CURVE[i + 1]
+        if lower_v <= voltage <= upper_v:
+            span_v = upper_v - lower_v
+            if span_v <= 0:
+                return int(lower_percent)
+            ratio = (voltage - lower_v) / span_v
+            percent = lower_percent + ratio * (upper_percent - lower_percent)
+            percent = max(0, min(100, int(percent)))
+            stepped_percent = int((percent + (BATTERY_PERCENT_STEP / 2)) // BATTERY_PERCENT_STEP) * BATTERY_PERCENT_STEP
+            return max(0, min(100, stepped_percent))
+
+    return 0
+
+
+def format_battery_label(percent, usb_power):
+    if usb_power:
+        if percent is None:
+            return "USB"
+        return f"USB {percent}%"
+    if percent is None:
+        return "--%"
+    return f"{percent}%"
+
+
+def get_battery_label():
+    return format_battery_label(get_battery_percent(), is_usb_power_present())
+
+# =============================================================================
+# ICON BITMAP DATA
+# =============================================================================
+
+ICON_MAP = None
+
+
+def get_icon_map():
+    global ICON_MAP
+    if ICON_MAP is None:
+        try:
+            from icon_bitmaps import ICON_MAP as loaded_icons
+            ICON_MAP = loaded_icons
+        except Exception:
+            ICON_MAP = {}
+    return ICON_MAP
+
+# =============================================================================
+# HARDWARE INITIALIZATION
+# =============================================================================
+
+# Initialize Badger2040 display and configure basic settings
+display = badger2040.Badger2040()
+display.set_font("bitmap8")  # Set font for consistent text rendering
+
+# Display dimensions for layout calculations
+WIDTH, HEIGHT = 296, 128
+
+# Hardware button pin assignments
+BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN, LED = badger2040.BUTTON_A, badger2040.BUTTON_B, badger2040.BUTTON_C, badger2040.BUTTON_UP, badger2040.BUTTON_DOWN, 25
+
+# Initialize LED pin for status indication
+led = machine.Pin(LED, machine.Pin.OUT)
+
+# =============================================================================
+# BITMAP ICON SUPPORT
+# =============================================================================
+
+def draw_bitmap_icon(x, y, icon_symbol, width=32, height=32):
+    """
+    Draw a 1-bit bitmap icon on the display.
+
+    Args:
+        x: X coordinate for top-left corner
+        y: Y coordinate for top-left corner
+        icon_symbol: Icon symbol string (e.g., "#1", "★", ">>")
+        width: Icon width in pixels (default: 32)
+        height: Icon height in pixels (default: 32)
+
+    The bitmap data is stored as bytes with 8 pixels per byte.
+    A bit value of 1 means black pixel, 0 means white pixel.
+    """
+    icon_map = get_icon_map()
+    if icon_symbol not in icon_map:
+        return  # Icon not found, silently skip
+
+    bitmap_data = icon_map[icon_symbol]
+    byte_width = (width + 7) // 8  # Number of bytes per row
+    display.set_pen(0)
+
+    # Fast path for the common 32x32 icons used throughout the UI.
+    if width == 32 and height == 32 and byte_width == 4:
+        for row in range(height):
+            row_start = row * byte_width
+            row_bytes = bitmap_data[row_start:row_start + byte_width]
+            if len(row_bytes) < byte_width:
+                continue
+            for col in range(width):
+                byte = row_bytes[col // 8]
+                bit_idx = 7 - (col % 8)
+                if (byte >> bit_idx) & 1:
+                    display.rectangle(x + col, y + row, 1, 1)
+        return
+
+    for row in range(height):
+        for col in range(width):
+            byte_idx = row * byte_width + (col // 8)
+            bit_idx = 7 - (col % 8)
+
+            if byte_idx < len(bitmap_data):
+                pixel_value = (bitmap_data[byte_idx] >> bit_idx) & 1
+
+                # Draw pixel if it's black (bit = 1)
+                if pixel_value:
+                    display.rectangle(x + col, y + row, 1, 1)
+
+
+def draw_battery_status_icon(x, y, percent, usb_power):
+    body_width = 14
+    body_height = 8
+    cap_width = 2
+    inner_width = body_width - 4
+    inner_height = body_height - 4
+
+    display.set_pen(0)
+    display.rectangle(x, y, body_width, body_height)
+    display.rectangle(x + body_width, y + 2, cap_width, body_height - 4)
+
+    display.set_pen(15)
+    display.rectangle(x + 1, y + 1, body_width - 2, body_height - 2)
+
+    display.set_pen(0)
+    if percent is None:
+        display.rectangle(x + 4, y + 3, body_width - 8, 2)
+    else:
+        level = max(0, min(100, int(percent)))
+        fill_width = (inner_width * level) // 100
+        if level > 0 and fill_width == 0:
+            fill_width = 1
+        if fill_width > 0:
+            display.rectangle(x + 2, y + 2, fill_width, inner_height)
+
+    if usb_power:
+        display.rectangle(x + 6, y + 2, 2, 2)
+        display.rectangle(x + 5, y + 4, 2, 2)
+        display.rectangle(x + 7, y + 4, 2, 2)
+
+
+def draw_bitmap_from_array(x, y, bitmap_data, width, height):
+    """Draw a 1-bit bitmap stored as a bytearray with 8 pixels per byte."""
+    byte_width = (width + 7) // 8
+    display.set_pen(0)
+    for row in range(height):
+        for col in range(width):
+            byte_idx = row * byte_width + (col // 8)
+            if byte_idx >= len(bitmap_data):
+                continue
+            byte = bitmap_data[byte_idx]
+            bit_idx = 7 - (col % 8)
+            if (byte >> bit_idx) & 1:
+                display.rectangle(x + col, y + row, 1, 1)
+
+
+def draw_bitmap_from_file(x, y, file_path, width, height):
+    """Draw a 1-bit bitmap by streaming rows from a .bin file."""
+    byte_width = (width + 7) // 8
+    display.set_pen(0)
+    try:
+        with open(file_path, "rb") as bitmap_file:
+            for row in range(height):
+                row_bytes = bitmap_file.read(byte_width)
+                if len(row_bytes) < byte_width:
+                    return False
+                for col in range(width):
+                    byte = row_bytes[col // 8]
+                    bit_idx = 7 - (col % 8)
+                    if (byte >> bit_idx) & 1:
+                        display.rectangle(x + col, y + row, 1, 1)
+        return True
+    except MemoryError:
+        return False
+    except OSError:
+        return False
+
+# =============================================================================
+# FILE CONFIGURATION
+# =============================================================================
+
+# Data file names - these files store persistent application data
+log_file, date_file, count_file = "kaffee_log.csv", "current_date.txt", "current_counts.txt"
+
+# =============================================================================
+# MAINTENANCE CONFIGURATION
+# =============================================================================
+
+# Embedded maintenance task configuration (previously in maintenance_config.json)
+# Customize intervals and drink limits here to match your coffee machine needs
+MAINTENANCE_TASKS = [
+    {"name": "cleaning", "interval": 7},
+    {"name": "descaling", "interval": 28},
+    {"name": "brew_group_cleaning", "interval": 42, "drink_limit": 150},
+    {"name": "grinder_cleaning", "interval": 56},
+    {"name": "deep_cleaning", "interval": 365}
+]
+
+# =============================================================================
+# MENU SYSTEM CONFIGURATION
+# =============================================================================
+
+# Main menu options (German labels for user interface)
+menu_options = ["Bohnen", "Statistiken anzeigen", "Tagesstatistiken zurücksetzen", "Datum ändern", "Wartungshistorie", "Achievements", "Information"]
+
+# Menu state variables - control which screen/mode is currently active
+current_menu_option, menu_active, change_date_active, view_statistics_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False
+
+# Application version - update for each release
+version = "2.7.0"
+
+# Debug logging (set to True for verbose serial output)
+DEBUG = False
+
+def debug(msg):
+    if DEBUG:
+        print(msg)
+
+# File system cache
+fs_cache_key = 0
+fs_dir_cache = None
+
+def invalidate_fs_cache():
+    global fs_cache_key, fs_dir_cache
+    fs_cache_key += 1
+    fs_dir_cache = None
+
+def listdir_cached():
+    global fs_dir_cache
+    if fs_dir_cache is None:
+        fs_dir_cache = uos.listdir()
+    return fs_dir_cache
+
+def file_exists(name, restore_backup=True):
+    entries = listdir_cached()
+    if name in entries:
+        return True
+    if restore_backup:
+        backup_name = name + ".bak"
+        if backup_name in entries:
+            try:
+                uos.rename(backup_name, name)
+                invalidate_fs_cache()
+                return True
+            except Exception as e:
+                debug(f"DEBUG: Failed to restore backup {backup_name}: {e}")
+    return False
+
+def safe_write_file(path, content):
+    tmp_path = path + ".tmp"
+    bak_path = path + ".bak"
+    invalidate_fs_cache()
+
+    try:
+        if file_exists(tmp_path, restore_backup=False):
+            uos.remove(tmp_path)
+
+        with open(tmp_path, 'w') as f:
+            f.write(content)
+
+        if file_exists(path):
+            if file_exists(bak_path, restore_backup=False):
+                uos.remove(bak_path)
+            try:
+                uos.rename(path, bak_path)
+            except Exception as e:
+                debug(f"DEBUG: Failed to move {path} to backup: {e}")
+
+        uos.rename(tmp_path, path)
+
+        if file_exists(bak_path, restore_backup=False):
+            uos.remove(bak_path)
+
+        invalidate_fs_cache()
+        return True
+    except Exception as e:
+        debug(f"DEBUG: safe_write_file failed for {path}: {e}")
+        return False
+
+# Maintenance warning cache
+maintenance_cache_key = None
+maintenance_cache_value = None
+maintenance_status_write_counter = 0
+
+def invalidate_maintenance_cache():
+    global maintenance_cache_key, maintenance_cache_value
+    maintenance_cache_key = None
+    maintenance_cache_value = None
+
+# Log parsing cache
+log_cache_key = None
+log_cache_value = None
+log_write_counter = 0
+achievements_write_counter = 0
+
+def invalidate_log_cache():
+    global log_write_counter, log_cache_key, log_cache_value, statistics_cache_key, statistics_cache
+    log_write_counter += 1
+    log_cache_key = None
+    log_cache_value = None
+    statistics_cache_key = None
+    statistics_cache = None
+    invalidate_fs_cache()
+    mark_ui_dirty()
+
+# UI dirty flag
+ui_dirty = True
+last_render_screen = None
+last_render_signature = None
+
+def mark_ui_dirty():
+    global ui_dirty
+    ui_dirty = True
+
+def finalize_render(screen, signature):
+    global ui_dirty, last_render_screen, last_render_signature
+    ui_dirty = False
+    last_render_screen = screen
+    last_render_signature = signature
+# =============================================================================
+# NAVIGATION AND SELECTION VARIABLES
+# =============================================================================
+
+# Maintenance history navigation
+maintenance_history_selected = 0          # Selected maintenance type in history
+maintenance_history_scroll = 0            # Scroll offset for maintenance history
+
+# Achievement menu navigation
+achievement_selected = 0                   # Currently selected achievement
+
+# Statistics page navigation: 0 Gesamt, 1 Wochentage, 2 Bohnen, 3 Lernen
+statistics_page = 0
+statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
+statistics_refresh_count = 0
+statistics_cache_key = None
+statistics_cache = None
+learning_file = "learning.json"
+learning_flash_writes = 0
+learning_peak_ram = 0
+learning_replay_ms = 0
+
+# =============================================================================
+# DRINK TRACKING SYSTEM
+# =============================================================================
+
+# Drink menu system for additional beverages beyond espresso/cappuccino
+drink_menu_active = False                 # Drink selection menu visibility
+drink_menu_options = ["lungo", "iced latte", "affogato", "shakerato", "espresso tonic", "other"]
+current_drink_menu_option = 0             # Currently selected drink type
+drink_counts = [0] * len(drink_menu_options)  # Counters for each drink type
+
+# =============================================================================
+# NOTIFICATION AND ACHIEVEMENT SYSTEM
+# =============================================================================
+
+# Generic notification system for achievements, warnings, etc.
+notification_active = False               # Whether a notification is currently displayed
+notification_type = ""                    # Type: "achievement" or "maintenance"
+notification_data = {}                    # Data payload for current notification
+achievements_file = "achievements.json"   # Achievement progress storage
+
+# Daily achievement tracking for title bar indicator
+daily_achievement_unlocked = False        # Flag for daily achievement icon (★)
+
+# =============================================================================
+# POWER AND HARDWARE MANAGEMENT
+# =============================================================================
+
+# Battery reminder system
+battery_reminder_active = False           # Low battery warning display
+
+# Bean package consumption tracking
+bean_pack_input_active = False            # Bean pack size input mode
+bean_pack_sizes = [125, 200, 250, 500, 750, 1000]  # Available pack sizes in grams
+bean_pack_size_index = 5                  # Default: 1000g package
+bean_pack_notification_active = False     # Flag for new pack started notification
+bean_pack_count = 0                       # Counter for new packages started
+
+# =============================================================================
+# MAINTENANCE SYSTEM
+# =============================================================================
+
+# Maintenance data persistence
+maintenance_status_file = "maintenance_status.json"  # Maintenance tracking storage
+
+# Maintenance warning variables are defined later in the code
+# (maintenance_warning_hidden, maintenance_warning_tasks)
+
+def load_maintenance_status():
+    """
+    Load maintenance status from JSON file.
+
+    Returns:
+        dict: Maintenance status data with task names as keys and last completion
+              dates as values. Returns empty dict if file doesn't exist or is corrupted.
+
+    Error Handling:
+        - Missing file: Returns empty dict
+        - JSON corruption: Shows error message and returns empty dict
+    """
+    if file_exists(maintenance_status_file):
+        try:
+            with open(maintenance_status_file, 'r') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Fehler beim Laden von maintenance_status.json: {e}")
+            show_error(f"Fehler in maintenance_status.json: {e}")
+            return {}
+    return {}
+
+def save_maintenance_status(status):
+    """
+    Save maintenance status to JSON file.
+
+    Args:
+        status (dict): Maintenance status data to save
+
+    Note:
+        Overwrites existing file completely. No error handling for write failures.
+    """
+    global maintenance_status_write_counter
+    content = json.dumps(status)
+    safe_write_file(maintenance_status_file, content)
+    maintenance_status_write_counter += 1
+    invalidate_maintenance_cache()
+    mark_ui_dirty()
+
+def load_maintenance_config():
+    """
+    Load maintenance configuration from embedded data.
+
+    Returns:
+        list: List of maintenance task dictionaries. Each task contains:
+              - name (str): Task identifier
+              - interval (int): Days between maintenance
+              - drink_limit (int, optional): For brew_group_cleaning task
+
+    Note:
+        Configuration is now embedded in the code for simplified installation.
+        To customize, modify the MAINTENANCE_TASKS constant at the top of this file.
+    """
+    return MAINTENANCE_TASKS
+
+# =============================================================================
+# NOTIFICATION SYSTEM
+# =============================================================================
+
+def show_notification(notification_type, data):
+    """
+    Trigger a full-screen notification display.
+
+    Args:
+        notification_type (str): Type of notification ("achievement", "maintenance", etc.)
+        data (dict): Notification data payload
+
+    Note:
+        Sets global flags to activate notification display in main loop.
+    """
+    global notification_active, notification_data, bean_pack_notification_start_time, achievement_notification_start_time
+    notification_active = True
+    notification_data = {"type": notification_type, "data": data}
+    mark_ui_dirty()
+
+    # Speichere Startzeit für Bean Pack Notifications
+    if notification_type == "bean_pack":
+        bean_pack_notification_start_time = time.time()
+    # Speichere Startzeit für Achievement Notifications
+    elif notification_type == "achievement":
+        achievement_notification_start_time = time.time()
+
+def handle_notification_display():
+    """
+    Render and handle notification display if active.
+
+    Returns:
+        bool: True if notification was displayed, False otherwise
+
+    Note:
+        Called from main display update loop. Handles button input for dismissing
+        notifications. Uses NORMAL update speed for immediate visibility.
+    """
+    global notification_active, notification_data, bean_pack_notification_start_time, achievement_notification_start_time
+    if not notification_active:
+        return False
+
+    # Auto-Hide für Bean Pack Notifications nach 0.5 Sekunden
+    if (notification_data["type"] == "bean_pack" and
+        bean_pack_notification_start_time > 0 and
+        time.time() - bean_pack_notification_start_time >= 0.5):
+        notification_active = False
+        notification_data = {}
+        bean_pack_notification_start_time = 0
+        update_display(True)
+        return False
+
+    # Auto-Hide für Achievement Notifications nach 1 Sekunde
+    if (notification_data["type"] == "achievement" and
+        achievement_notification_start_time > 0 and
+        time.time() - achievement_notification_start_time >= 1.0):
+        notification_active = False
+        notification_data = {}
+        achievement_notification_start_time = 0
+        update_display(True)
+        return False
+
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(15)
+    display.clear()
+
+    notif_type = notification_data.get("type")
+    if notif_type == "bean_pack":
+        notif_bg_file = None
+        for preferred_path in (
+            "/images/bean_pack_296x128.bin",
+            "images/bean_pack_296x128.bin",
+        ):
+            if path_exists(preferred_path):
+                notif_bg_file = preferred_path
+                break
+        if notif_bg_file is None:
+            notif_bg_file = get_notification_bitmap_file(notif_type)
+    else:
+        notif_bg_file = get_notification_bitmap_file(notif_type)
+
+    bg_drawn = False
+    if notif_bg_file:
+        bg_drawn = draw_bitmap_from_file(0, 0, notif_bg_file, 296, 128)
+
+    if not bg_drawn:
+        for fallback_file in get_notification_bitmap_fallback_files(notif_type):
+            if fallback_file == notif_bg_file:
+                continue
+            if draw_bitmap_from_file(0, 0, fallback_file, 296, 128):
+                bg_drawn = True
+                break
+
+    if bg_drawn:
+        display.set_pen(0)
+    else:
+        # Speichersicheres Fallback-Layout ohne Hintergrundbitmap.
+        display.set_pen(0)
+        display.rectangle(5, 20, WIDTH-10, HEIGHT-40)
+        display.set_pen(15)
+        display.rectangle(7, 22, WIDTH-14, HEIGHT-44)
+        display.set_pen(0)
+
+    if notification_data["type"] == "achievement":
+        # Achievement-Benachrichtigung
+        achievement_key = notification_data["data"]
+
+        text_left = 4
+        text_top = 4
+        text_width = 188
+        text_height = HEIGHT - 8
+
+        display.set_pen(15)
+        display.rectangle(text_left, text_top, text_width, text_height)
+        display.set_pen(0)
+
+        title_text = "!! ACHIEVEMENT !!"
+        title_width = display.measure_text(title_text, 2)
+        title_x = text_left + ((text_width - title_width) // 2)
+        display.text(title_text, title_x, text_top + 8, scale=2)
+
+        definitions = get_achievement_definitions()
+        if achievement_key in definitions:
+            achievement = definitions[achievement_key]
+
+            icon_symbol = achievement['icon']
+            icon_size = 32
+            icon_x = text_left + ((text_width - icon_size) // 2)
+            icon_y = text_top + 30
+            draw_bitmap_icon(icon_x, icon_y, icon_symbol)
+
+            name_text = achievement['name']
+            text_width_name = display.measure_text(name_text, 2)
+            x_centered = text_left + ((text_width - text_width_name) // 2)
+            display.text(name_text, x_centered, icon_y + icon_size + 4, scale=2)
+
+        ok_text = "OK"
+        ok_x = text_left + 14 - display.measure_text(ok_text, 1) // 2
+        display.text(ok_text, ok_x, HEIGHT - 14, scale=1)
+
+    elif notification_data["type"] == "maintenance":
+        # Wartungs-Benachrichtigung
+        maintenance_warnings = notification_data["data"]
+
+        text_left = 4
+        text_top = 4
+        text_width = 188
+        text_height = HEIGHT - 8
+
+        display.set_pen(15)
+        display.rectangle(text_left, text_top, text_width, text_height)
+        display.set_pen(0)
+
+        title_text = "!! WARTUNG FÄLLIG !!"
+        title_width = display.measure_text(title_text, 2)
+        title_x = text_left + ((text_width - title_width) // 2)
+        display.text(title_text, title_x, text_top + 8, scale=2)
+
+        y_pos = text_top + 38
+        for warn in maintenance_warnings:
+            warn_names = {
+                "cleaning": "Maschine reinigen",
+                "descaling": "Maschine entkalken",
+                "brew_group_cleaning": "Brühgruppe reinigen",
+                "grinder_cleaning": "Mahlwerk reinigen",
+                "deep_cleaning": "Grundreinigung"
+            }
+            warn_display = warn_names.get(warn, warn)
+            text_width_warn = display.measure_text(warn_display, 2)
+            x_centered = text_left + ((text_width - text_width_warn) // 2)
+            display.text(warn_display, x_centered, y_pos, scale=2)
+            y_pos += 25
+
+        erledigt_text = "Erledigt"
+        erledigt_x = text_left + 10 - display.measure_text(erledigt_text, 1) // 2
+        display.text(erledigt_text, erledigt_x, HEIGHT - 14, scale=1)
+
+        verstecken_text = "Verstecken"
+        verstecken_x = WIDTH - text_left - 10 - display.measure_text(verstecken_text, 1) // 2
+        display.text(verstecken_text, verstecken_x, HEIGHT - 14, scale=1)
+
+    elif notification_data["type"] == "bean_pack":
+        # Bean Pack Benachrichtigung
+        pack_size = notification_data["data"]["size"]
+
+        text_left = 4
+        text_top = 4
+        text_width = 188
+        text_height = HEIGHT - 8
+
+        # Textbereich auf ein definiertes weißes Feld begrenzen: 4px Rand links,
+        # oben und unten, sowie 188px Breite. Dadurch bleibt der Text im weißen
+        # Bereich der Bitmap und überlagert nicht das Bild selbst.
+        display.set_pen(15)
+        display.rectangle(text_left, text_top, text_width, text_height)
+        display.set_pen(0)
+
+        title_lines = ["Neue Packung", "gestartet!"]
+        for line_index, line_text in enumerate(title_lines):
+            line_width = display.measure_text(line_text, 2)
+            line_x = text_left + ((text_width - line_width) // 2)
+            display.text(line_text, line_x, text_top + 10 + (line_index * 20), scale=2)
+
+        size_text = f"{pack_size}g Bohnen"
+        size_width = display.measure_text(size_text, 2)
+        size_x = text_left + ((text_width - size_width) // 2)
+        display.text(size_text, size_x, text_top + 52, scale=2)
+
+        ok_text = "OK"
+        ok_x = text_left + 14 - display.measure_text(ok_text, 1) // 2
+        display.text(ok_text, ok_x, HEIGHT - 14, scale=1)
+    display.update()
+    return True
+
+def handle_notification_input():
+    global notification_active, notification_data, maintenance_warning_hidden, daily_achievement_unlocked, bean_pack_notification_start_time, achievement_notification_start_time
+
+    if notification_data["type"] == "achievement":
+        if display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
+            daily_achievement_unlocked = True  # Zeige Icon in Titelleiste
+            notification_active = False
+            notification_data = {}
+            achievement_notification_start_time = 0
+            update_display(True)
+            return True
+
+    elif notification_data["type"] == "maintenance":
+        if display.pressed(BUTTON_A):
+            # Markiere nur die erste fällige Aufgabe als erledigt
+            maintenance_warnings = notification_data["data"]
+            status = load_maintenance_status()
+            today = int(time.mktime(time.localtime(current_date)) // 86400)
+            total_drinks = espresso_count + cappuccino_count + sum(drink_counts)
+
+            if maintenance_warnings:
+                task = maintenance_warnings[0]
+                status[task] = today
+                if task == "brew_group_cleaning":
+                    status["brew_group_cleaning_drinks"] = total_drinks
+
+                wartung_eintrag = f'{format_date(time.localtime(current_date))},WARTUNG:{task}'
+                if not file_exists(log_file):
+                    headers = "Datum,Espresso,Cappuccino," + ",".join(drink_menu_options)
+                    safe_write_file(log_file, headers + "\n")
+                with open(log_file, 'a') as file:
+                    file.write(wartung_eintrag + "\n")
+                invalidate_log_cache()
+
+            save_maintenance_status(status)
+            maintenance_warning_hidden = False
+            notification_active = False
+            notification_data = {}
+            update_display(True)
+            return True
+
+        if display.pressed(BUTTON_C):
+            maintenance_warning_hidden = True
+            notification_active = False
+            notification_data = {}
+            update_display(True)
+            return True
+
+    elif notification_data["type"] == "bean_pack":
+        if display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
+            notification_active = False
+            notification_data = {}
+            bean_pack_notification_start_time = 0
+            update_display(True)
+            return True
+
+    return False
+def load_achievements():
+    if file_exists(achievements_file):
+        try:
+            with open(achievements_file, 'r') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Fehler beim Laden von achievements.json: {e}")
+            return {}
+    return {}
+
+def save_achievements(achievements):
+    try:
+        global achievements_write_counter
+        content = json.dumps(achievements)
+        safe_write_file(achievements_file, content)
+        achievements_write_counter += 1
+        mark_ui_dirty()
+    except Exception as e:
+        print(f"Fehler beim Speichern von achievements.json: {e}")
+
+def get_achievement_definitions():
+    return {
+        # Meilensteine
+        "first_coffee": {"name": "Erster Kaffee", "desc": "Dein allererster Kaffee!", "icon": "#1", "category": "Meilensteine"},
+        "coffee_10": {"name": "Kaffee-Starter", "desc": "10 Kaffees getrunken", "icon": "#10", "category": "Meilensteine"},
+        "coffee_50": {"name": "Kaffee-Fan", "desc": "50 Kaffees getrunken", "icon": "#50", "category": "Meilensteine"},
+        "coffee_100": {"name": "Kaffee-Liebhaber", "desc": "100 Kaffees getrunken", "icon": "#100", "category": "Meilensteine"},
+        "coffee_500": {"name": "Kaffee-Experte", "desc": "500 Kaffees getrunken", "icon": "#500", "category": "Meilensteine"},
+        "coffee_1000": {"name": "Kaffee-Meister", "desc": "1000 Kaffees getrunken", "icon": "#1000", "category": "Meilensteine"},
+
+        # Streak-basiert
+        "streak_7": {"name": "Consistency Expert", "desc": "7 Tage in Folge Kaffee", "icon": "=7", "category": "Streaks"},
+        "streak_30": {"name": "Consistency Master", "desc": "30 Tage in Folge Kaffee", "icon": "=30", "category": "Streaks"},
+        "streak_100": {"name": "Consistency Guru", "desc": "100 Tage in Folge Kaffee", "icon": "=100", "category": "Streaks"},
+
+        # Spezialgetränke
+        "stay_cool": {"name": "Stay Cool", "desc": "Ersten Iced Latte getrunken", "icon": "~", "category": "Spezialgetränke"},
+        "dessert": {"name": "Dessert", "desc": "Ersten Affogato getrunken", "icon": "o", "category": "Spezialgetränke"},
+        "shaker": {"name": "Shake it!", "desc": "Ersten Shakerato getrunken", "icon": "%", "category": "Spezialgetränke"},
+
+        # Wartungsbezogen
+        "maintenance_master": {"name": "Wartungsmeister", "desc": "Alle Wartungen rechtzeitig", "icon": "[]", "category": "Wartung"},
+        "clean_machine": {"name": "Saubere Maschine", "desc": "Erste Wartung durchgeführt", "icon": "<>", "category": "Wartung"},
+
+        # Experimentell
+        "barista": {"name": "Barista", "desc": "Alle Getränketypen probiert", "icon": ">>", "category": "Experimentell"},
+        "happy_bean_day": {"name": "Happy bean Day", "desc": "10 Kaffees an einem Tag", "icon": "^^", "category": "Experimentell"}
+    }
+
+def check_achievements():
+    global daily_achievement_unlocked
+    achievements = load_achievements()
+    definitions = get_achievement_definitions()
+    new_achievements = []
+
+    # Gesamtkaffee-Statistiken berechnen
+    total_coffee = calculate_total_coffee_count()
+    debug(f"DEBUG: Total coffee count: {total_coffee}")
+
+    # Meilenstein-Achievements
+    milestones = [1, 10, 50, 100, 500, 1000]
+    achievement_keys = ["first_coffee", "coffee_10", "coffee_50", "coffee_100", "coffee_500", "coffee_1000"]
+
+    for i, milestone in enumerate(milestones):
+        key = achievement_keys[i]
+        already_has = key in achievements
+        debug(f"DEBUG: Checking {key} - milestone: {milestone}, total: {total_coffee}, has: {already_has}")
+        if total_coffee >= milestone and key not in achievements:
+            achievements[key] = format_date(time.localtime(current_date))
+            new_achievements.append(key)
+            debug(f"DEBUG: NEW ACHIEVEMENT: {key}")
+
+    # Happy Bean Day Debug
+    today_drinks = espresso_count + cappuccino_count + sum(drink_counts)
+    debug(f"DEBUG: Today drinks: {today_drinks}, Happy Bean Day check: {all_drinks_today()}")
+
+    # Getränke-spezifische Achievements
+    if has_drunk_drink("iced latte") and "stay_cool" not in achievements:
+        achievements["stay_cool"] = format_date(time.localtime(current_date))
+        new_achievements.append("stay_cool")
+
+    if has_drunk_drink("affogato") and "dessert" not in achievements:
+        achievements["dessert"] = format_date(time.localtime(current_date))
+        new_achievements.append("dessert")
+
+    if has_drunk_drink("shakerato") and "shaker" not in achievements:
+        achievements["shaker"] = format_date(time.localtime(current_date))
+        new_achievements.append("shaker")
+
+    # Barista Achievement (alle Getränke probiert)
+    if all_drinks_tried() and "barista" not in achievements:
+        achievements["barista"] = format_date(time.localtime(current_date))
+        new_achievements.append("barista")
+
+    # Happy Bean Day (10 Kaffees an einem Tag)
+    if all_drinks_today() and "happy_bean_day" not in achievements:
+        achievements["happy_bean_day"] = format_date(time.localtime(current_date))
+        new_achievements.append("happy_bean_day")
+
+    # Wartungs-Achievements
+    if has_done_maintenance() and "clean_machine" not in achievements:
+        achievements["clean_machine"] = format_date(time.localtime(current_date))
+        new_achievements.append("clean_machine")
+
+    # Streak-Achievements
+    current_streak = calculate_coffee_streak()
+    streak_targets = {
+        "streak_7": 7,
+        "streak_30": 30,
+        "streak_100": 100,
+    }
+    for streak_key, min_days in streak_targets.items():
+        if current_streak >= min_days:
+            if streak_key not in achievements:
+                achievements[streak_key] = format_date(time.localtime(current_date))
+                new_achievements.append(streak_key)
+        elif streak_key in achievements:
+            # Bei einer unterbrochenen Serie beginnt der Fortschritt von vorne.
+            del achievements[streak_key]
+
+    # Speichere Achievements und zeige Benachrichtigung
+    if new_achievements:
+        save_achievements(achievements)
+        show_notification("achievement", new_achievements[0])  # Zeige das erste neue Achievement
+        debug(f"DEBUG: Showing achievement notification for: {new_achievements[0]}")
+
+    return new_achievements
+
+def calculate_total_coffee_count():
+    # Hole historische Daten aus dem Logfile
+    total_espresso, total_cappuccino, total_other, _ = calculate_total_statistics_and_first_date()
+
+    # Addiere die aktuellen Zähler für heute (falls sie noch nicht gespeichert wurden)
+    current_total = espresso_count + cappuccino_count + sum(drink_counts)
+
+    # Prüfe, ob die heutigen Daten bereits im Logfile sind
+    today_str = format_date(time.localtime(current_date))
+    today_in_log = get_day_total_coffee(today_str)
+
+    # Falls heute noch nicht im Log ist, addiere die aktuellen Zähler
+    if today_in_log == 0 and current_total > 0:
+        return total_espresso + total_cappuccino + total_other + current_total
+    else:
+        return total_espresso + total_cappuccino + total_other
+
+def get_log_cache():
+    global log_cache_key, log_cache_value
+
+    cache_key = log_write_counter
+    if log_cache_key == cache_key and log_cache_value is not None:
+        return log_cache_value
+
+    data = {
+        "day_entries": [],
+        "day_totals": {},
+        "totals": (0, 0, 0),
+        "first_date": None,
+        "drink_seen": {drink: False for drink in drink_menu_options},
+        "maintenance_entries": [],
+        "bean_packs": [],
+        "last_day_counts": None,
+    }
+
+    if not file_exists(log_file):
+        log_cache_key = cache_key
+        log_cache_value = data
+        return data
+
+    try:
+        gc.collect()
+        with open(log_file, 'r') as file:
+            total_espresso = 0
+            total_cappuccino = 0
+            total_other = 0
+
+            for line in file:
+                line = line.strip()
+                if not line or line.startswith("Datum,"):
+                    continue
+
+                parts = line.split(',')
+
+                if len(parts) == 2 and parts[1].startswith("WARTUNG:"):
+                    data["maintenance_entries"].append((parts[0], parts[1][8:]))
+                    continue
+
+                if len(parts) == 2 and parts[1].startswith("NEUE_PACKUNG:"):
+                    data["bean_packs"].append((parts[0], parts[1][13:]))
+                    continue
+
+                if len(parts) >= 3:
+                    date = parts[0]
+                    espresso = int(parts[1]) if parts[1].isdigit() else 0
+                    cappuccino = int(parts[2]) if parts[2].isdigit() else 0
+
+                    other_counts = []
+                    for i in range(3, 3 + len(drink_menu_options)):
+                        if i < len(parts) and parts[i].isdigit():
+                            other_counts.append(int(parts[i]))
+                        else:
+                            other_counts.append(0)
+
+                    total_espresso += espresso
+                    total_cappuccino += cappuccino
+                    total_other += sum(other_counts)
+
+                    data["day_entries"].append((date, espresso, cappuccino, other_counts))
+                    data["day_totals"][date] = espresso + cappuccino + sum(other_counts)
+                    data["last_day_counts"] = (espresso, cappuccino, other_counts)
+
+                    if data["first_date"] is None:
+                        data["first_date"] = date
+
+                    for i, count in enumerate(other_counts):
+                        if count > 0:
+                            data["drink_seen"][drink_menu_options[i]] = True
+
+    except Exception as e:
+        debug(f"DEBUG: Error reading log file for cache: {e}")
+
+    data["totals"] = (total_espresso, total_cappuccino, total_other)
+    gc.collect()
+    log_cache_key = cache_key
+    log_cache_value = data
+    return data
+
+def has_drunk_drink(drink_name):
+    if drink_name not in drink_menu_options:
+        return False
+    cache = get_log_cache()
+    return cache["drink_seen"].get(drink_name, False)
+
+def all_drinks_tried():
+    for drink in drink_menu_options:
+        if not has_drunk_drink(drink):
+            return False
+    return True
+
+def all_drinks_today():
+    """
+    Check if user has consumed 10+ drinks today (Happy Bean Day achievement).
+
+    Returns:
+        bool: True if total drinks today >= 10, False otherwise
+    """
+    # Get current live counters (most accurate)
+    current_total = espresso_count + cappuccino_count + sum(drink_counts)
+
+    debug(f"DEBUG Happy Bean Day: current_total = {current_total}")
+    debug(f"DEBUG: espresso={espresso_count}, cappuccino={cappuccino_count}, other={sum(drink_counts)}")
+
+    return current_total >= 10
+
+def has_done_maintenance():
+    cache = get_log_cache()
+    return len(cache["maintenance_entries"]) > 0
+
+def calculate_coffee_streak():
+    streak = 0
+    current_check_date = current_date
+
+    while True:
+        date_str = format_date(time.localtime(current_check_date))
+        day_total = get_day_total_coffee(date_str)
+
+        if day_total > 0:
+            streak += 1
+            current_check_date -= 86400  # Ein Tag zurück
+        else:
+            break
+
+    return streak
+
+def get_statistics_start_date_text():
+    _, _, _, first_date = calculate_total_statistics_and_first_date()
+    if first_date:
+        return f"seit {first_date}"
+    return "seit --.--.----"
+
+def get_day_total_coffee(date_str):
+    cache = get_log_cache()
+    return cache["day_totals"].get(date_str, 0)
+
+def draw_progress_bar(x, y, current, maximum):
+    """Zeichnet einen Fortschrittsbalken mit kleinen Kästchen"""
+    box_width = 6
+    box_height = 6
+    box_spacing = 2
+    total_width = min(maximum, 20) * (box_width + box_spacing) - box_spacing  # Max 20 Kästchen für Platz
+
+    # Zeichne die Kästchen
+    for i in range(min(maximum, 20)):  # Maximal 20 Kästchen anzeigen
+        box_x = x + i * (box_width + box_spacing)
+
+        if i < current:
+            # Gefülltes Kästchen (erreicht)
+            display.rectangle(box_x, y, box_width, box_height)
+        else:
+            # Leeres Kästchen (nicht erreicht) - nur Rand zeichnen
+            display.set_pen(0)
+            display.rectangle(box_x, y, box_width, 1)  # Oben
+            display.rectangle(box_x, y + box_height - 1, box_width, 1)  # Unten
+            display.rectangle(box_x, y, 1, box_height)  # Links
+            display.rectangle(box_x + box_width - 1, y, 1, box_height)  # Rechts
+
+    # Fortschrittstext rechts neben den Kästchen
+    progress_text = f"{current}/{maximum}"
+    text_x = x + total_width + 10
+    display.text(progress_text, text_x, y - 1, scale=1)
+
+def show_error(msg):
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(0)
+    display.clear()
+    display.set_pen(15)
+    display.text("FEHLER!", 10, 30, scale=2)
+    display.text(msg, 10, 60, scale=1)
+    display.update()
+
+def debug_display_content():
+    """Debug-Funktion: Gibt den aktuellen Bildschirminhalt in der Konsole aus"""
+    if not DEBUG:
+        return
+    print("=== DISPLAY DEBUG ===")
+    print("Achievement Screen Content:")
+
+    achievements = load_achievements()
+    definitions = get_achievement_definitions()
+
+    # Gleiche Logik wie im Display
+    categories = {}
+    for key, achievement in definitions.items():
+        category = achievement.get("category", "Andere")
+        date = achievements.get(key, None)
+
+        if date or category == "Streaks":
+            if category not in categories:
+                categories[category] = []
+            categories[category].append((key, date, achievement))
+
+    if not categories:
+        print("  Noch keine Achievements erreicht!")
+        return
+
+    # Sortiere und erstelle Display-Liste
+    category_order = ["Meilensteine", "Streaks", "Spezialgetränke", "Wartung", "Experimentell", "Andere"]
+    sorted_categories = []
+    for cat in category_order:
+        if cat in categories:
+            sorted_categories.append((cat, categories[cat]))
+
+    display_items = []
+    for category, items in sorted_categories:
+        display_items.append(("category", category, ""))
+        for key, date, achievement in items:
+            display_items.append(("achievement", key, date, achievement))
+
+    print(f"Total display items: {len(display_items)}")
+    print(f"Current selection: {achievement_selected}")
+
+    # Zeige alle Items wie sie dargestellt werden
+    for i, item in enumerate(display_items):
+        prefix = "> " if i == achievement_selected else "  "
+
+        if item[0] == "category":
+            category_name = item[1]
+            print(f"[{i:2d}] {prefix}=== {category_name} ===")
+        else:
+            key, date, achievement = item[1], item[2], item[3]
+            if date:
+                name_text = f"{prefix}[{achievement['icon']}] {achievement['name']}"
+                print(f"[{i:2d}] {name_text} | {date}")
+            else:
+                name_text = f"{prefix}[ ] {achievement['name']}"
+                print(f"[{i:2d}] {name_text} | Nicht erreicht")
+            print(f"     Desc: {achievement['desc']}")
+
+            # Progress bar info für Streaks
+            if key in ["streak_7", "streak_30"] and not date:
+                current_streak = calculate_coffee_streak()
+                max_streak = 7 if key == "streak_7" else 30
+                print(f"     Progress: {current_streak}/{max_streak}")
+
+    print("=== END DEBUG ===")
+
+def parse_date(date_str):
+    try:
+        day, month, year = map(int, date_str.split('.'))
+        return time.mktime((year, month, day, 0, 0, 0, 0, 0, -1))
+    except ValueError as e:
+        print(f"Fehler beim Parsen des Datums: {e}")
+        return None
+
+def get_from_file(file, default, parser=lambda x: x):
+    if file_exists(file):
+        with open(file, 'r') as f:
+            return parser(f.readline().strip())
+    return default
+
+def format_date(t): return f"{t[2]:02d}.{t[1]:02d}.{t[0]}"
+
+
+def is_valid_date_parts(day, month, year):
+    if year < 2000 or year > 2100 or month < 1 or month > 12 or day < 1:
+        return False
+    leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+    month_lengths = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    return day <= month_lengths[month - 1]
+
+
+def date_parts(date_str):
+    try:
+        day, month, year = map(int, date_str.split('.'))
+        if not is_valid_date_parts(day, month, year):
+            return None
+        return (day, month, year)
+    except Exception:
+        return None
+
+
+def date_to_ordinal(date_str):
+    parts = date_parts(date_str)
+    if parts is None:
+        return None
+    day, month, year = parts
+    leap_before = (year - 1) // 4 - (year - 1) // 100 + (year - 1) // 400
+    prior_months = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    ordinal = 365 * (year - 1) + leap_before + prior_months[month - 1] + day
+    if month > 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+        ordinal += 1
+    return ordinal
+
+
+def ordinal_to_date(ordinal):
+    year = 1
+    while True:
+        leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+        year_days = 366 if leap else 365
+        if ordinal <= year_days:
+            break
+        ordinal -= year_days
+        year += 1
+    leap = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+    month_lengths = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    month = 1
+    while ordinal > month_lengths[month - 1]:
+        ordinal -= month_lengths[month - 1]
+        month += 1
+    return f"{ordinal:02d}.{month:02d}.{year}"
+
+
+def add_calendar_days(date_str, amount):
+    ordinal = date_to_ordinal(date_str)
+    if ordinal is None:
+        return None
+    return ordinal_to_date(ordinal + amount)
+
+
+def weekday_of_date(date_str):
+    ordinal = date_to_ordinal(date_str)
+    if ordinal is None:
+        return -1
+    return (ordinal + 5) % 7
+
+
+def clamp(value, minimum, maximum):
+    if value < minimum:
+        return minimum
+    if value > maximum:
+        return maximum
+    return value
+
+
+def round_one(value):
+    if not math.isfinite(value):
+        return 0.0
+    rounded = round(value, 1)
+    if abs(rounded) < 0.05:
+        return 0.0
+    return rounded
+
+
+def build_statistics_cache():
+    global statistics_cache_key, statistics_cache
+    gc.collect()
+    cache_key = (log_write_counter, current_date)
+    if statistics_cache_key == cache_key and statistics_cache is not None:
+        return statistics_cache
+
+    today = format_date(time.localtime(current_date))
+    today_ordinal = date_to_ordinal(today)
+    log_cache = get_log_cache()
+    first_date = log_cache["first_date"]
+    start_ordinal = date_to_ordinal(first_date) if first_date else None
+
+    day_totals = {}
+    valid_entries = 0
+    for date_str, espresso, cappuccino, other_counts in log_cache["day_entries"]:
+        ordinal = date_to_ordinal(date_str)
+        if ordinal is None or ordinal >= today_ordinal:
+            continue
+        if start_ordinal is not None and ordinal < start_ordinal:
+            continue
+        if ordinal in day_totals:
+            continue
+        total = int(espresso) + int(cappuccino) + sum(other_counts)
+        if total < 0:
+            continue
+        day_totals[date_str] = total
+        valid_entries += 1
+
+    if first_date:
+        first_ordinal = date_to_ordinal(first_date)
+        if first_ordinal is not None:
+            tracking_days = max(0, today_ordinal - first_ordinal)
+        else:
+            tracking_days = 0
+    else:
+        tracking_days = 0
+
+    def window_values(window):
+        if tracking_days <= 0:
+            return []
+        length = tracking_days if window == 0 else window
+        start = today_ordinal - length
+        if start_ordinal is not None:
+            start = max(start, start_ordinal)
+        values = []
+        ord_value = start
+        while ord_value < today_ordinal:
+            date_str = ordinal_to_date(ord_value)
+            values.append(day_totals.get(date_str, 0))
+            ord_value += 1
+        return values
+
+    pack_starts = []
+    for date_str, size_text in log_cache["bean_packs"]:
+        ordinal = date_to_ordinal(date_str)
+        if ordinal is None:
+            continue
+        try:
+            size = int(size_text.replace('g', '').strip())
+        except Exception:
+            continue
+        if size <= 0:
+            continue
+        pack_starts.append((ordinal, date_str, size))
+    pack_starts.sort()
+
+    completed_packs = []
+    for index in range(len(pack_starts) - 1):
+        start_ord, start_date, size = pack_starts[index]
+        next_ord = pack_starts[index + 1][0]
+        if next_ord <= start_ord:
+            continue
+        usage = 0
+        ord_value = start_ord
+        while ord_value < next_ord:
+            date_str = ordinal_to_date(ord_value)
+            usage += day_totals.get(date_str, 0)
+            ord_value += 1
+        completed_packs.append((size, usage, next_ord - start_ord))
+
+    cache = {
+        "today": today,
+        "today_ordinal": today_ordinal,
+        "first_date": first_date,
+        "tracking_days": tracking_days,
+        "day_totals": day_totals,
+        "window_7": window_values(7),
+        "window_30": window_values(30),
+        "window_all": window_values(0),
+        "pack_starts": pack_starts,
+        "completed_packs": completed_packs,
+    }
+    statistics_cache_key = cache_key
+    statistics_cache = cache
+    return cache
+
+def save_data(date, espresso, cappuccino, drink_counts):
+    gc.collect()
+    headers = "Datum,Espresso,Cappuccino," + ",".join(drink_menu_options)
+    expected_cols = 3 + len(drink_menu_options)
+
+    if not file_exists(log_file):
+        safe_write_file(log_file, headers + "\n")
+
+    lines = []
+    with open(log_file, 'r') as file:
+        lines = file.readlines()
+
+    # Ensure header matches current drink options and migrate old rows
+    if not lines:
+        lines = [headers + "\n"]
+    else:
+        first_line = lines[0].strip()
+        if not first_line.startswith("Datum,Espresso,Cappuccino"):
+            lines = [headers + "\n"] + lines
+        else:
+            header_parts = first_line.split(',')
+            if len(header_parts) < expected_cols:
+                lines[0] = headers + "\n"
+
+    # Pad older day rows so indexing is safe
+    for i in range(1, len(lines)):
+        parts = lines[i].strip().split(',')
+        if len(parts) > 2 and not parts[1].startswith("WARTUNG:"):
+            if len(parts) < expected_cols:
+                parts += ["0"] * (expected_cols - len(parts))
+                lines[i] = ','.join(parts) + "\n"
+
+    updated = False
+    for i, line in enumerate(lines):
+        parts = line.strip().split(',')
+        # Nur Tageszeilen (mindestens 3 Felder, kein Wartungseintrag)
+        if line.startswith(date) and len(parts) > 2 and not parts[1].startswith("WARTUNG:"):
+            if len(parts) < expected_cols:
+                parts += ["0"] * (expected_cols - len(parts))
+            parts[1] = str(espresso)
+            parts[2] = str(cappuccino)
+            for j in range(3, 3 + len(drink_counts)):
+                parts[j] = str(drink_counts[j - 3])
+            lines[i] = ','.join(parts) + '\n'
+            updated = True
+            break
+
+    if not updated:
+        drink_counts_str = ",".join(map(str, drink_counts))
+        lines.append(f'{date},{espresso},{cappuccino},{drink_counts_str}\n')
+
+    safe_write_file(log_file, ''.join(lines))
+    save_counts()
+    invalidate_log_cache()
+    debug(f"Data saved: {date}, {espresso}, {cappuccino}, {drink_counts}")
+
+def nap():
+    global menu_active, view_statistics_active, change_date_active, view_info_active, drink_menu_active, bean_pack_menu_active
+    debug("System will turn off in 5 seconds...")
+    # Alle Menüs deaktivieren
+    menu_active = False
+    view_statistics_active = False
+    change_date_active = False
+    view_info_active = False
+    drink_menu_active = False
+    bean_pack_menu_active = False
+
+    # Sleep-Screen sofort zeichnen, wenn der normale Hauptscreen ausgeblendet wird.
+    # UPDATE_NORMAL liefert hier einen volleren E-Ink-Refresh als UPDATE_FAST.
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(15)
+    display.clear()
+    sleep_bg_drawn = False
+    sleep_bg_file = get_sleep_bitmap_file()
+    if sleep_bg_file:
+        sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
+    if not sleep_bg_drawn:
+        for fallback_file in get_sleep_bitmap_fallback_files():
+            if fallback_file == sleep_bg_file:
+                continue
+            if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                sleep_bg_drawn = True
+                break
+    if not sleep_bg_drawn:
+        print("Sleep-Hintergrund konnte nicht geladen werden")
+        display.set_pen(0)
+        sleep_text = "beanOS schläft"
+        display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
+    display.update()
+    time.sleep(1)
+
+    for i in range(5, 0, -1):
+        debug(f"{i}...")
+        for _ in range(5):
+            led.value(1)
+            time.sleep(0.1)
+            led.value(0)
+            time.sleep(0.1)
+
+    time.sleep(1)
+
+    debug("System turned off")
+    display.halt()
+
+    # Nach dem Aufwachen Zähler aus Logdatei laden
+    load_counters_from_log(log_file)
+
+def update_file(file, content):
+    safe_write_file(file, content)
+
+def save_counts():
+    update_file(count_file, f"{espresso_count},{cappuccino_count},{battery_reminder_count}")
+
+current_date = get_from_file(date_file, time.mktime((2025, 2, 5, 0, 0, 0, 0, 0, -1)), parse_date)
+count_values = get_from_file(count_file, "0,0,0").split(',')
+# Robust gegen zu viele/wenige Werte
+espresso_count = int(count_values[0]) if len(count_values) > 0 else 0
+cappuccino_count = int(count_values[1]) if len(count_values) > 1 else 0
+battery_reminder_count = int(count_values[2]) if len(count_values) > 2 else 0
+button_press_count, temp_date, refresh_count = 0, current_date, 0
+
+def clear_log_file(file, date):
+    if file_exists(file):
+        with open(file, 'r') as f:
+            lines = f.readlines()
+
+        new_lines = []
+        for line in lines:
+            if line.startswith(date):
+                parts = line.strip().split(',')
+                parts[1] = '0'  # Reset espresso count
+                parts[2] = '0'  # Reset cappuccino count
+                for j in range(3, len(parts)):
+                    parts[j] = '0'  # Reset additional counts
+                new_lines.append(','.join(parts) + '\n')
+            else:
+                new_lines.append(line)
+        safe_write_file(file, ''.join(new_lines))
+        invalidate_log_cache()
+    # Nach dem Zurücksetzen auch die aktuellen Zähler im RAM zurücksetzen
+    global espresso_count, cappuccino_count, drink_counts
+    espresso_count = 0
+    cappuccino_count = 0
+    drink_counts = [0] * len(drink_menu_options)
+
+def calculate_bean_pack_count():
+    """
+    Zählt die Anzahl der gestarteten Bohnenpackungen aus dem Logfile.
+
+    Returns:
+        int: Anzahl der gestarteten Packungen
+    """
+    count = 0
+    if not file_exists(log_file):
+        return count
+
+    gc.collect()
+    try:
+        with open(log_file, 'r') as file:
+            for line in file:
+                parts = line.strip().split(',')
+                if len(parts) == 2 and parts[1].startswith("NEUE_PACKUNG:"):
+                    count += 1
+    except Exception as e:
+        debug(f"DEBUG: Failed to count bean packs: {e}")
+    gc.collect()
+    return count
+
+def get_last_bean_packs():
+    """
+    Holt die letzten beiden Bohnenpackungen mit Datum und Größe.
+
+    Returns:
+        list: Liste der letzten beiden Packungen als (datum, groesse) Tupel
+    """
+    cache = get_log_cache()
+    bean_packs = cache["bean_packs"]
+    return bean_packs[-2:] if len(bean_packs) >= 2 else bean_packs
+
+def calculate_total_statistics_and_first_date():
+    """
+    Calculate total statistics from log file and find first recorded date.
+
+    Returns:
+        tuple: (total_espresso, total_cappuccino, total_other, first_date)
+               Returns (0, 0, 0, None) if log file doesn't exist
+    """
+    cache = get_log_cache()
+    total_espresso, total_cappuccino, total_other = cache["totals"]
+    first_date = cache["first_date"]
+    return total_espresso, total_cappuccino, total_other, first_date
+
+# Wartungswarnung-Status
+maintenance_warning_hidden = False
+maintenance_warning_tasks = []
+
+def check_maintenance_warnings():
+    global maintenance_warning_tasks, maintenance_cache_key, maintenance_cache_value
+    tasks = load_maintenance_config()
+    status = load_maintenance_status()
+    warnings = []
+    today = int(time.mktime(time.localtime(current_date)) // 86400)  # Tag als Zahl
+    total_drinks = espresso_count + cappuccino_count + sum(drink_counts)
+
+    cache_key = (today, total_drinks, log_write_counter, maintenance_status_write_counter)
+    if maintenance_cache_key == cache_key and maintenance_cache_value is not None:
+        maintenance_warning_tasks = maintenance_cache_value
+        return maintenance_cache_value
+    # Finde das erste Tagesdatum im Logfile, ohne den vollständigen Cache aufzubauen
+    first_day = today
+    if file_exists(log_file):
+        try:
+            with open(log_file, 'r') as file:
+                for line in file:
+                    parts = line.strip().split(',')
+                    if len(parts) >= 3 and parts[0]:
+                        try:
+                            first_day = int(time.mktime(time.strptime(parts[0], "%d.%m.%Y")) // 86400)
+                        except Exception:
+                            pass
+                        break
+        except Exception:
+            first_day = today
+    for task in tasks:
+        last_done = status.get(task["name"], first_day)
+        interval = task["interval"]
+        if task["name"] == "brew_group_cleaning":
+            last_drinks = status.get("brew_group_cleaning_drinks", 0)
+            drink_limit = task.get("drink_limit", 150)
+            if (today - last_done >= interval) or (total_drinks - last_drinks >= drink_limit):
+                warnings.append(task["name"])
+        else:
+            if today - last_done >= interval:
+                warnings.append(task["name"])
+    maintenance_warning_tasks = warnings
+    maintenance_cache_key = cache_key
+    maintenance_cache_value = warnings
+    return warnings
+
+def anti_ghosting_full_refresh():
+    global statistics_refresh_count
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    mark_ui_dirty()
+    update_display(True)
+    statistics_refresh_count = 0
+    try:
+        display.set_update_speed(badger2040.UPDATE_TURBO)
+    except Exception:
+        pass
+
+
+def get_statistics_window_values(cache):
+    if statistics_window == 7:
+        return cache["window_7"]
+    if statistics_window == 30:
+        return cache["window_30"]
+    return cache["window_all"]
+
+
+def draw_statistics_view():
+    cache = build_statistics_cache()
+    values = get_statistics_window_values(cache)
+
+    display.set_pen(15)
+    display.clear()
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+    display.set_font("bitmap8")
+
+    if cache["first_date"]:
+        start_text = "seit " + cache["first_date"]
+    else:
+        start_text = "seit --.--.----"
+    display.text(start_text, WIDTH - display.measure_text(start_text, 1) - 2, 2)
+
+    titles = ("Gesamt", "Wochentage", "Bohnen", "Lernen")
+    display.text(titles[statistics_page], 10, 2)
+
+    display.set_pen(0)
+    display.rectangle(0, 20, WIDTH, HEIGHT - 20)
+    display.set_pen(15)
+    display.rectangle(0, 21, WIDTH, HEIGHT - 22)
+    display.set_pen(0)
+
+    if statistics_page == 0:
+        if not values:
+            display.text("Keine erfassten Tage", 8, 30, scale=2)
+        else:
+            total = sum(values)
+            average = total / len(values) if len(values) > 0 else 0
+            window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
+            display.text(window_name, 8, 25, scale=1)
+            display.text(f"ca. {average:.1f} Getraenke/Tag".replace('Getraenke', 'Getrank'), 8, 43, scale=2)
+            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 68, scale=1)
+
+            if statistics_window in (7, 30) and len(values) == statistics_window:
+                prior_start = cache["today_ordinal"] - 2 * statistics_window
+                prior_end = cache["today_ordinal"] - statistics_window
+                if cache["first_date"]:
+                    first_ord = date_to_ordinal(cache["first_date"])
+                    if first_ord is not None and prior_start >= first_ord:
+                        prior = []
+                        ord_value = prior_start
+                        while ord_value < prior_end:
+                            prior.append(cache["day_totals"].get(ordinal_to_date(ord_value), 0))
+                            ord_value += 1
+                        prior_avg = sum(prior) / len(prior)
+                        diff = round_one(average - prior_avg)
+                        if diff == 0.0:
+                            trend = "unveraendert".replace('aendert', 'aendert')
+                        else:
+                            trend = ("+" if diff > 0 else "") + str(diff).replace('.', ',') + "/Tag"
+                        display.text(trend, 8, 89, scale=1)
+
+            if statistics_window == 7:
+                espresso = 0
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    for entry in get_log_cache()["day_entries"]:
+                        if entry[0] == date_str:
+                            day_total = entry[1] + entry[2] + sum(entry[3])
+                            if day_total > 0:
+                                espresso += entry[1]
+                            break
+                espresso_share = 100 * espresso / total if total > 0 else 0
+                display.text("Espresso-Anteil: " + (str(round_one(espresso_share)) + " %" if total > 0 else "-"), 8, 109, scale=1)
+
+    elif statistics_page == 1:
+        if not values:
+            display.text("Keine Daten im Zeitraum", 8, 35, scale=2)
+        else:
+            bars = [0] * 7
+            counts = [0] * 7
+            if statistics_window == 7:
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    weekday = weekday_of_date(date_str)
+                    bars[weekday] = cache["day_totals"].get(date_str, 0)
+                    counts[weekday] += 1
+            else:
+                if len(values) < 28:
+                    display.text("Wochentage ab 28 Tagen", 8, 28, scale=1)
+                    display.text("Noch " + str(28 - len(values)) + " Tage", 8, 46, scale=2)
+                for ord_value in range(cache["today_ordinal"] - len(values), cache["today_ordinal"]):
+                    date_str = ordinal_to_date(ord_value)
+                    weekday = weekday_of_date(date_str)
+                    bars[weekday] += cache["day_totals"].get(date_str, 0)
+                    counts[weekday] += 1
+                if len(values) >= 28:
+                    for i in range(7):
+                        bars[i] = bars[i] / counts[i] if counts[i] > 0 else 0
+
+            if statistics_window == 7 or len(values) >= 28:
+                max_value = max(bars)
+                if max_value <= 0:
+                    display.text("Keine Getraenke im Zeitraum".replace('aenke', 'aenke'), 8, 28, scale=1)
+                maxima = [i for i, value in enumerate(bars) if value == max_value and max_value > 0]
+                day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+                if len(maxima) == 1:
+                    display.text(str(round(max_value, 1)).replace('.', ',') + " max", 8, 25, scale=1)
+                else:
+                    names = "/".join(day_names[i] for i in maxima)
+                    display.text("Spitze: " + names, 8, 25, scale=1)
+
+                if max_value > 0:
+                    for i, value in enumerate(bars):
+                        height = int(44 * value / max_value)
+                        if value == 0:
+                            height = 2
+                        x = 8 + i * 40
+                        display.rectangle(x, 100 - height, 24, height)
+                        display.text(day_names[i], x + 4, 104, scale=1)
+                        if len(maxima) == 1 and maxima[0] == i:
+                            display.text(str(round(value, 1)).replace('.', ','), x + 2, 82 - height, scale=1)
+
+    elif statistics_page == 2:
+        pack_starts = cache["pack_starts"]
+        completed = cache["completed_packs"]
+        if pack_starts:
+            display.text("Bohnen/Jahr: ", 8, 24, scale=1)
+            today_ord = cache["today_ordinal"]
+            twelve_month_grams = sum(size for ord_value, date_str, size in pack_starts if ord_value >= today_ord - 365)
+            display.text("ca. " + str(round(twelve_month_grams / 1000.0, 1)).replace('.', ',') + " kg", 8, 40, scale=2)
+            if today_ord - pack_starts[0][0] < 365:
+                display.text("seit Start", 170, 40, scale=1)
+        else:
+            display.text("Bohnen/Jahr: noch offen", 8, 30, scale=1)
+
+        if completed:
+            samples = completed[-3:]
+            grams_values = [size / usage if usage > 0 else 0 for size, usage, duration in samples]
+            grams_values = [value for value in grams_values if value > 0]
+            durations = [duration for size, usage, duration in samples]
+            if grams_values:
+                grams_per_drink = sum(grams_values) / len(grams_values)
+                count_label = " (" + str(len(samples)) + " Pack.)"
+                display.text("ca. " + str(round(grams_per_drink, 1)).replace('.', ',') + " g/Getraenk".replace('aenk', 'ank') + count_label, 8, 62, scale=1)
+            hold_days = sum(durations) / len(durations) if durations else 0
+            display.text("Packung ca. " + str(round(hold_days, 1)).replace('.', ',') + " Tage", 8, 82, scale=1)
+        else:
+            display.text("g/Getraenk: noch offen", 8, 62, scale=1)
+            display.text("Packung laeuft noch".replace('ae', 'ae'), 8, 82, scale=1)
+
+        if pack_starts:
+            display.text("Packung seit " + pack_starts[-1][1][0:5] + pack_starts[-1][1][5:], 8, 104, scale=1)
+            if completed:
+                display.text("[Schaetzung] Prognose ab 1. Packung".replace('ae', 'ae'), 8, 122, scale=1)
+            else:
+                display.text("Prognose ab 1. Packung", 8, 122, scale=1)
+        else:
+            display.text("Packung seit -", 8, 104, scale=1)
+
+    else:
+        display.text("Modell lernt noch", 8, 28, scale=2)
+        display.text("Morgen: ab 28 Tagen", 8, 58, scale=1)
+        display.text("Morgen ohne Kaffee: -", 8, 78, scale=1)
+        display.text("Modellstatus: Modell lernt noch", 8, 98, scale=1)
+        display.text("Trend: ab 8 Wochen", 8, 118, scale=1)
+
+    if statistics_page in (0, 1):
+        display.set_pen(15)
+        display.rectangle(0, 118, WIDTH, 10)
+        display.set_pen(0)
+        labels = (("A 7T", 7), ("B 30T", 30), ("C Ges", 0))
+        x_positions = (8, 100, 196)
+        for i, (label, window) in enumerate(labels):
+            if statistics_window == window:
+                display.set_pen(0)
+                display.rectangle(x_positions[i] - 2, 118, 78, 10)
+                display.set_pen(15)
+            else:
+                display.set_pen(0)
+            display.text(label, x_positions[i], 120, scale=1)
+
+
+def build_render_signature(screen, maintenance_warnings):
+    if screen == "maintenance_history":
+        return (
+            current_date,
+            maintenance_history_selected,
+            maintenance_history_scroll,
+            log_write_counter,
+            maintenance_status_write_counter,
+            tuple(maintenance_warnings),
+        )
+    if screen == "achievements":
+        return (
+            achievement_selected,
+            achievements_write_counter,
+            log_write_counter,
+        )
+    if screen == "bean_pack":
+        return (
+            bean_pack_size_index,
+            bean_pack_count,
+            log_write_counter,
+            current_date,
+        )
+    if screen == "battery":
+        return (battery_reminder_active, battery_reminder_count)
+    if screen == "change_date":
+        return (current_date, temp_date)
+    if screen == "statistics":
+        return (statistics_page, statistics_window, log_write_counter, current_date, statistics_refresh_count)
+    if screen == "info":
+        return (version, current_date)
+    if screen == "drink_menu":
+        return (current_drink_menu_option, tuple(drink_counts), current_date)
+    if screen == "menu":
+        return (current_menu_option, current_date)
+    return (
+        current_date,
+        espresso_count,
+        cappuccino_count,
+        tuple(drink_counts),
+        daily_achievement_unlocked,
+        maintenance_warning_hidden,
+        tuple(maintenance_warnings),
+    )
+
+def update_display(full_update=False):
+    global statistics_page, menu_active, achievement_selected, maintenance_history_scroll
+
+    # Prüfe zuerst auf Benachrichtigungen
+    if handle_notification_display():
+        return
+
+    maintenance_warnings = check_maintenance_warnings()
+
+    if view_maintenance_history_active:
+        screen = "maintenance_history"
+    elif view_achievements_active:
+        screen = "achievements"
+    elif bean_pack_menu_active:
+        screen = "bean_pack"
+    elif battery_reminder_active:
+        screen = "battery"
+    elif change_date_active:
+        screen = "change_date"
+    elif view_statistics_active:
+        screen = "statistics"
+    elif view_info_active:
+        screen = "info"
+    elif drink_menu_active:
+        screen = "drink_menu"
+    elif menu_active:
+        screen = "menu"
+    else:
+        screen = "main"
+
+    signature = build_render_signature(screen, maintenance_warnings)
+
+    if not full_update and not ui_dirty:
+        if screen == last_render_screen and signature == last_render_signature:
+            return
+
+    if view_maintenance_history_active:
+        menu_active = False
+        # Vollständiges Clearing für Wartungshistorie-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Wartungshistorie", 10, 2)
+
+        # Datum rechts (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+        wartung_dict = {}
+        cache = get_log_cache()
+        for date, typ in cache["maintenance_entries"]:
+            wartung_dict[typ] = date
+        wartungstypen = [
+            ("cleaning", "Reinigung"),
+            ("descaling", "Entkalken"),
+            ("brew_group_cleaning", "Brühgruppe reinigen"),
+            ("grinder_cleaning", "Mühle reinigen"),
+            ("deep_cleaning", "Grundreinigung")
+        ]
+        # Aktuelle Warnungen abrufen für die Markierung
+        current_warnings = maintenance_warnings
+
+        # Scrolling-Berechnung
+        items_per_page = (HEIGHT - 26) // 24  # Verfügbare Höhe geteilt durch Item-Höhe
+        total_items = len(wartungstypen)
+        max_scroll = max(0, total_items - items_per_page)
+
+        # Automatisches Scrolling wenn Selection außerhalb des sichtbaren Bereichs
+        if maintenance_history_selected < maintenance_history_scroll:
+            maintenance_history_scroll = maintenance_history_selected
+        elif maintenance_history_selected >= maintenance_history_scroll + items_per_page:
+            maintenance_history_scroll = maintenance_history_selected - items_per_page + 1
+
+        # Scroll-Grenzen einhalten
+        maintenance_history_scroll = max(0, min(maintenance_history_scroll, max_scroll))
+
+        y_pos = 26
+        for i in range(maintenance_history_scroll, min(total_items, maintenance_history_scroll + items_per_page)):
+            typ, name = wartungstypen[i]
+            datum = wartung_dict.get(typ, "")
+            is_selected = (i == maintenance_history_selected)
+            warning_marker = "! " if typ in current_warnings else ""
+
+            # Zeichne Auswahlrahmen für ausgewähltes Item
+            if is_selected:
+                display.set_pen(0)
+                display.rectangle(5, y_pos - 2, WIDTH - 10, 24)
+                display.set_pen(15)
+                display.rectangle(7, y_pos, WIDTH - 14, 20)
+                display.set_pen(0)
+
+            # Wartungstyp und Datum anzeigen
+            if datum:
+                # Jahr als '25 anzeigen
+                try:
+                    tag, monat, jahr = datum.split('.')
+                    jahr_kurz = jahr[-2:]
+                    datum_kurz = f"{tag}.{monat}.'{jahr_kurz}"
+                except Exception:
+                    datum_kurz = datum
+                display.text(f"{warning_marker}{name}", 12, y_pos + 3, scale=2)
+                # Datum rechts ausgerichtet
+                datum_width = display.measure_text(datum_kurz, 1)
+                display.text(datum_kurz, WIDTH - datum_width - 12, y_pos + 3, scale=1)
+            else:
+                display.text(f"{warning_marker}{name}: --", 12, y_pos + 3, scale=2)
+
+            # Trennlinie (außer beim letzten sichtbaren Item)
+            if i < min(total_items - 1, maintenance_history_scroll + items_per_page - 1):
+                line_y = y_pos + 22
+                display.rectangle(15, line_y, WIDTH - 30, 1)
+
+            y_pos += 24
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    if view_achievements_active:
+        menu_active = False
+
+        # Vollständiges Clearing für Achievement-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Achievements", 10, 2)
+
+        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        achievements = load_achievements()
+        definitions = get_achievement_definitions()
+
+        # Nur erreichte Achievements + incomplete Streaks anzeigen
+        display_items = []
+
+        # Erreichte Achievements sammeln
+        reached_achievements = []
+        for key, achievement in definitions.items():
+            if key in achievements:
+                reached_achievements.append((key, achievements[key], achievement))
+
+        # Sortiere erreichte nach Datum (neueste zuerst)
+        reached_achievements.sort(key=lambda x: x[1], reverse=True)
+
+        # Unvollständige Streaks hinzufügen
+        current_streak = calculate_coffee_streak()
+        for key in ["streak_7", "streak_30", "streak_100"]:
+            if key not in achievements:
+                display_items.append(("incomplete", key, definitions[key], current_streak))
+
+        # Erreichte Achievements hinzufügen
+        for key, date, achievement in reached_achievements:
+            display_items.append(("complete", key, achievement, date))
+
+        if not display_items:
+            # Zentrierte Nachricht für keine Achievements
+            display.text("Noch keine Achievements erreicht!",
+                        (WIDTH - display.measure_text("Noch keine Achievements erreicht!", 1)) // 2, 50, scale=1)
+            display.text("Trinke deinen ersten Kaffee!",
+                        (WIDTH - display.measure_text("Trinke deinen ersten Kaffee!", 1)) // 2, 70, scale=1)
+        else:
+            # Zeige maximal 3 Items gleichzeitig für mehr Platz pro Item
+            max_visible = 3
+            total_items = len(display_items)
+
+            # Bestimme Start-Index basierend auf aktueller Auswahl
+            if achievement_selected < 1:
+                start_index = 0
+            elif achievement_selected >= total_items - 1:
+                start_index = max(0, total_items - max_visible)
+            else:
+                start_index = achievement_selected - 1
+
+            end_index = min(total_items, start_index + max_visible)
+
+            y_pos = 26
+            for i in range(start_index, end_index):
+                if i < len(display_items):
+                    item = display_items[i]
+                    is_selected = (i == achievement_selected)
+
+                    # Zeichne Auswahlrahmen für ausgewähltes Item
+                    if is_selected:
+                        display.set_pen(0)
+                        display.rectangle(5, y_pos - 2, WIDTH - 10, 36)
+                        display.set_pen(15)
+                        display.rectangle(7, y_pos, WIDTH - 14, 32)
+                        display.set_pen(0)
+
+                    if item[0] == "incomplete":
+                        # Unvollständiges Streak-Achievement
+                        key, achievement, current_streak = item[1], item[2], item[3]
+                        streak_goals = {"streak_7": 7, "streak_30": 30, "streak_100": 100}
+                        max_streak = streak_goals.get(key, 30)
+
+                        # Icon und Name in größerer Schrift
+                        icon_text = f"[ ] {achievement['name']}"
+                        display.text(icon_text, 12, y_pos + 2, scale=2)
+
+                        # Fortschrittsbalken zeichnen
+                        bar_x, bar_y = 12, y_pos + 20
+                        bar_width = 100
+                        bar_height = 8
+
+                        # Rahmen
+                        display.rectangle(bar_x, bar_y, bar_width, bar_height)
+                        display.set_pen(15)
+                        display.rectangle(bar_x + 1, bar_y + 1, bar_width - 2, bar_height - 2)
+                        display.set_pen(0)
+
+                        # Fortschritt
+                        if max_streak > 0:
+                            # Begrenze current_streak auf max_streak um Überlauf zu vermeiden
+                            capped_streak = min(current_streak, max_streak)
+                            progress_width = int((capped_streak / max_streak) * (bar_width - 2))
+                            if progress_width > 0:
+                                display.rectangle(bar_x + 1, bar_y + 1, progress_width, bar_height - 2)
+
+                        # Fortschrittstext rechts (zeige capped values)
+                        capped_streak = min(current_streak, max_streak)
+                        progress_text = f"{capped_streak}/{max_streak}"
+                        display.text(progress_text, bar_x + bar_width + 8, y_pos + 18, scale=1)
+
+                    else:
+                        # Vollständiges Achievement
+                        key, achievement, date = item[1], item[2], item[3]
+
+                        # Draw bitmap icon (32x32 pixels)
+                        icon_symbol = achievement['icon']
+                        draw_bitmap_icon(12, y_pos, icon_symbol, width=32, height=32)
+
+                        # Name to the right of icon
+                        name_text = achievement['name']
+                        display.text(name_text, 12 + 32 + 4, y_pos + 8, scale=2)
+
+                        # Datum rechts ausgerichtet
+                        date_width = display.measure_text(date, 1)
+                        display.text(date, WIDTH - date_width - 12, y_pos + 20, scale=1)
+
+                    # Trennlinie (außer beim letzten Item)
+                    if i < end_index - 1:
+                        line_y = y_pos + 34
+                        display.rectangle(15, line_y, WIDTH - 30, 1)
+
+                    y_pos += 38
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    if bean_pack_menu_active:
+        menu_active = False
+
+        # Vollständiges Clearing für Bean Package Menu-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Bohnen Tracking", 10, 2)
+
+        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        # Berechne Bohnenverbrauch
+        bean_pack_size = bean_pack_sizes[bean_pack_size_index]
+        cache = get_log_cache()
+        log_days = len(cache["day_entries"])
+        total_beans_used = 0
+        for _, espresso, cappuccino, other_counts in cache["day_entries"]:
+            daily_beans = int(espresso) * 8 + int(cappuccino) * 16 + sum(other_counts) * 10
+            total_beans_used += daily_beans
+
+        days_per_pack = bean_pack_size / (total_beans_used / log_days) if log_days > 0 and total_beans_used > 0 else 0
+        grams_per_day = total_beans_used / log_days if log_days > 0 else 0
+
+        # Zeige alle verfügbaren Packungsgrößen mit Auswahl
+        y_pos = 24
+        for i, size in enumerate(bean_pack_sizes):
+            is_selected = (i == bean_pack_size_index)
+
+            # Zeichne Auswahlrahmen für ausgewählte Größe
+            if is_selected:
+                display.set_pen(0)
+                display.rectangle(5, y_pos - 1, 80, 18)
+                display.set_pen(15)
+                display.rectangle(6, y_pos, 78, 16)
+                display.set_pen(0)
+
+            # Packungsgröße anzeigen
+            size_text = f"{size}g"
+            display.text(size_text, 12, y_pos + 2, scale=2)
+
+            y_pos += 17
+
+        # Statistiken rechts
+        stats_x = 95
+
+        # Gesamtzahl der Packungen
+        display.text(f"Packungen: {bean_pack_count}", stats_x, 26, scale=2)
+
+        # Letzte beiden Packungen mit Datum (neueste zuerst)
+        last_packs = get_last_bean_packs()
+        y_offset = 46
+
+        if len(last_packs) >= 2:
+            # Letzte Packung (neueste)
+            datum1, groesse1 = last_packs[1]
+            display.text(f"{groesse1} {datum1}", stats_x, y_offset, scale=2)
+            y_offset += 20
+
+            # Zweitletzte Packung (ältere)
+            datum2, groesse2 = last_packs[0]
+            display.text(f"{groesse2} {datum2}", stats_x, y_offset, scale=2)
+        elif len(last_packs) == 1:
+            # Nur eine Packung vorhanden
+            datum1, groesse1 = last_packs[0]
+            display.text(f"{groesse1} {datum1}", stats_x, y_offset, scale=2)
+        else:
+            # Keine Packungen vorhanden
+            display.text("Keine Packungen", stats_x, y_offset, scale=1)
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    global refresh_count, maintenance_warning_hidden
+    # Wartungswarnungen prüfen (nur einmal)
+    # Zeige Wartungswarnung über das Notification-System
+    if maintenance_warnings and not maintenance_warning_hidden and not notification_active:
+        show_notification("maintenance", maintenance_warnings)
+        return
+
+    if battery_reminder_active:
+        display.set_update_speed(badger2040.UPDATE_NORMAL)
+        display.set_pen(0)
+        display.clear()
+        display.set_pen(15)
+        display.text("Batterien wechseln!", 10, 50, scale=2)
+        display.update()
+        finalize_render(screen, signature)
+        return
+
+    # Jedes zehnte Update ist ein voller Refresh, sofern kein Anti-Ghosting-Refresh aktiv ist.
+    display.set_update_speed(badger2040.UPDATE_NORMAL if full_update or refresh_count >= 10 else badger2040.UPDATE_TURBO)
+    refresh_count = 0 if full_update else refresh_count + 1
+    display.set_pen(15)
+    display.clear()
+
+    # Schwarz 20 Pixel hohen Balken hinzufügen
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+
+    # Text in Weiß
+    display.set_pen(15)
+    # Balken-Beschriftung nur für Hauptbildschirm (andere Menüs haben eigene Titel)
+    if not (view_statistics_active or change_date_active or view_info_active or menu_active or drink_menu_active or view_maintenance_history_active or view_achievements_active or bean_pack_menu_active):
+        balken_text = "beanOS"
+        display.text(balken_text, 10, 2)
+
+        # Achievement-Icon zentriert in der Titelleiste
+        if daily_achievement_unlocked:
+            # Draw bitmap star icon (scaled down to fit title bar)
+            # Using smaller size for title bar - draw at 16x16
+            star_size = 16
+            icon_x = (WIDTH - star_size) // 2
+            icon_y = 0
+
+            # Draw the star bitmap (we'll scale it by drawing every other pixel)
+            star_bitmap = get_icon_map().get("★")
+            if star_bitmap:
+                for row in range(0, 32, 2):  # Skip every other row
+                    for col in range(0, 32, 2):  # Skip every other column
+                        byte_idx = row * 4 + (col // 8)
+                        bit_idx = 7 - (col % 8)
+                        if byte_idx < len(star_bitmap):
+                            pixel_value = (star_bitmap[byte_idx] >> bit_idx) & 1
+                            if pixel_value:
+                                display.set_pen(0)
+                                display.rectangle(icon_x + col // 2, icon_y + row // 2, 1, 1)
+
+        # Datum rechts
+        date_str = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_str, 1) - 49
+        display.text(date_str, date_x, 2)
+
+        # Kleines Wartungsicon links vom Datum
+        if maintenance_warnings and maintenance_warning_hidden:
+            display.text("!", WIDTH - display.measure_text(date_str, 1) - 60, 2)
+
+    display.set_pen(0)
+
+    if change_date_active:
+        menu_active = False
+
+        # Vollständiges Clearing für Datum-Ändern-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Datum ändern", 10, 2)
+
+        # Aktuelles Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        current_date_str = format_date(time.localtime(current_date))
+        display.text(current_date_str, WIDTH - display.measure_text(current_date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        # Neues Datum zentriert anzeigen
+        new_date_str = format_date(time.localtime(temp_date))
+        date_width = display.measure_text(new_date_str, 3)
+        date_x = (WIDTH - date_width) // 2
+        display.text(new_date_str, date_x, HEIGHT // 2 - 15, scale=3)
+
+        # Button-Hinweise
+        display.text("UP/DOWN: Datum  A: Übernehmen  C: Abbrechen", 10, HEIGHT - 15, scale=1)
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    elif view_statistics_active:
+        menu_active = False
+        draw_statistics_view()
+        display.update()
+        finalize_render(screen, signature)
+        return
+
+        # Vollständiges Clearing für Statistik-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+
+        # Titel je nach Seite
+        if statistics_page == 0:
+            display.text("Gesamtstatistik", 10, 2)
+        elif statistics_page == 1:
+            display.text("Bohnenstatistik", 10, 2)
+        else:
+            display.text("Statistik", 10, 2)
+
+        # Startdatum rechts im Titel anzeigen
+        start_date_text = get_statistics_start_date_text()
+        display.text(start_date_text, WIDTH - display.measure_text(start_date_text, 1) - 2, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        if statistics_page == 0:
+            # Seite 0: Gesamtstatistik mit schönem Layout
+            total_espresso, total_cappuccino, total_other, first_date = calculate_total_statistics_and_first_date()
+            # Tagesschnitt berechnen
+            cache = get_log_cache()
+            log_days = len(cache["day_entries"])
+            espresso_avg = cappuccino_avg = other_avg = 0
+            espresso_avg = total_espresso / log_days if log_days > 0 else 0
+            cappuccino_avg = total_cappuccino / log_days if log_days > 0 else 0
+            other_avg = total_other / log_days if log_days > 0 else 0
+
+            # Schöne Boxen für die Statistiken
+            y_pos = 28
+
+            # Espresso Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Espresso: {total_espresso}", 10, y_pos + 4, scale=2)
+            display.text(f"({espresso_avg:.1f}/Tag)", WIDTH - 80, y_pos + 4, scale=1)
+            y_pos += 24
+
+            # Cappuccino Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Cappuccino: {total_cappuccino}", 10, y_pos + 4, scale=2)
+            display.text(f"({cappuccino_avg:.1f}/Tag)", WIDTH - 80, y_pos + 4, scale=1)
+            y_pos += 24
+
+            # Andere Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Andere: {total_other}", 10, y_pos + 4, scale=2)
+            display.text(f"({other_avg:.1f}/Tag)", WIDTH - 80, y_pos + 4, scale=1)
+            y_pos += 27
+
+            # Gesamt-Box (hervorgehoben)
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(0)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(15)
+            total_drinks = total_espresso + total_cappuccino + total_other
+            display.text(f"Gesamt: {total_drinks} Getränke", 10, y_pos + 4, scale=2)
+            display.set_pen(0)
+            y_pos += 27
+
+            # Zeitraum
+            if first_date:
+                display.text(f"Seit: {first_date}", 10, y_pos, scale=1)
+            else:
+                display.text("Keine Daten verfügbar", 10, y_pos, scale=1)
+
+        elif statistics_page == 1:
+            # Seite 1: Bohnenstatistik
+            bean_pack_size = bean_pack_sizes[bean_pack_size_index]
+            cache = get_log_cache()
+            log_days = len(cache["day_entries"])
+            total_beans_used = 0
+            for _, espresso, cappuccino, other_counts in cache["day_entries"]:
+                total_beans_used += int(espresso) * 8 + int(cappuccino) * 16 + sum(other_counts) * 10
+            days_per_pack = bean_pack_size / (total_beans_used / log_days) if log_days > 0 and total_beans_used > 0 else 0
+            grams_per_day = total_beans_used / log_days if log_days > 0 else 0
+
+            # Schöne Boxen für die Bohnenstatistik
+            y_pos = 28
+
+            # Packungsgröße Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Packungsgröße: {bean_pack_size}g", 10, y_pos + 4, scale=2)
+            y_pos += 24
+
+            # Tage pro Packung Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Tage/Packung: {days_per_pack:.1f}", 10, y_pos + 4, scale=2)
+            y_pos += 24
+
+            # Gramm pro Tag Box
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(15)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(0)
+            display.text(f"Gramm/Tag: {grams_per_day:.1f}g", 10, y_pos + 4, scale=2)
+            y_pos += 24
+
+            # Gesamtverbrauch Box (hervorgehoben)
+            display.rectangle(5, y_pos, WIDTH-10, 22)
+            display.set_pen(0)
+            display.rectangle(6, y_pos+1, WIDTH-12, 20)
+            display.set_pen(15)
+            display.text(f"Gesamt: {total_beans_used}g", 10, y_pos + 4, scale=2)
+            display.set_pen(0)
+        else:
+            display.text("Unbekannte Statistik-Seite", 10, 30)
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    elif view_info_active:
+        menu_active = False
+
+        # Vollständiges Clearing für Info-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Information", 10, 2)
+
+        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        # Informationen in strukturierter Form anzeigen
+        y_pos = 28
+
+        # Version Info
+        display.text(f"beanOS v{version}", 12, y_pos, scale=2)
+        y_pos += 22
+
+        # Autor
+        display.text("Entwickelt von:", 12, y_pos, scale=1)
+        display.text("Joao Neisinger", 120, y_pos, scale=1)
+        y_pos += 18
+
+        # Lizenz
+        display.text("Lizenz:", 12, y_pos, scale=1)
+        display.text("GNU GPLv3", 120, y_pos, scale=1)
+        y_pos += 18
+
+        # Hardware Info
+        display.text("Hardware:", 12, y_pos, scale=1)
+        display.text("Badger2040", 120, y_pos, scale=1)
+        y_pos += 18
+
+        # Button Hinweise unten
+        display.text("C: Zurück", WIDTH - display.measure_text("C: Zurück", 1) - 12, HEIGHT - 15, scale=1)
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    elif drink_menu_active:
+        menu_active = False
+
+        # Vollständiges Clearing für Getränkemenü-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Bohnen", 10, 2)
+
+        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        # Zeige maximal 4 Getränke gleichzeitig für mehr Platz pro Item
+        max_visible = 4
+        total_items = len(drink_menu_options)
+
+        # Bestimme Start-Index basierend auf aktueller Auswahl
+        if current_drink_menu_option < 2:
+            start_index = 0
+        elif current_drink_menu_option >= total_items - 2:
+            start_index = max(0, total_items - max_visible)
+        else:
+            start_index = current_drink_menu_option - 1
+
+        end_index = min(total_items, start_index + max_visible)
+
+        y_pos = 26
+        for i in range(start_index, end_index):
+            if i < len(drink_menu_options):
+                option = drink_menu_options[i]
+                count = drink_counts[i]
+                is_selected = (i == current_drink_menu_option)
+
+                # Zeichne Auswahlrahmen für ausgewähltes Item
+                if is_selected:
+                    display.set_pen(0)
+                    display.rectangle(5, y_pos - 2, WIDTH - 10, 26)
+                    display.set_pen(15)
+                    display.rectangle(7, y_pos, WIDTH - 14, 22)
+                    display.set_pen(0)
+
+                # Getränkename
+                display_name = option[0].upper() + option[1:] if option else option
+                display.text(display_name, 12, y_pos + 4, scale=2)
+
+                # Anzahl rechts ausgerichtet
+                count_text = f"x{count}"
+                count_width = display.measure_text(count_text, 2)
+                display.text(count_text, WIDTH - count_width - 12, y_pos + 4, scale=2)
+
+                # Trennlinie (außer beim letzten Item)
+                if i < end_index - 1:
+                    line_y = y_pos + 24
+                    display.rectangle(15, line_y, WIDTH - 30, 1)
+
+                y_pos += 26
+        display.update()
+        finalize_render(screen, signature)
+        return
+    elif menu_active:
+        # Vollständiges Clearing für Hauptmenü-Anzeige
+        display.set_pen(15)
+        display.clear()
+
+        # Schwarzer Balken für Titel
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.set_font("bitmap8")
+        display.text("Menü", 10, 2)
+
+        # Datum rechts im Titel (gleiche Position wie im Hauptmenü)
+        date_str = format_date(time.localtime(current_date))
+        display.text(date_str, WIDTH - display.measure_text(date_str, 1) - 49, 2)
+
+        # Weißer Hintergrund für Inhalt
+        display.set_pen(15)
+        display.rectangle(0, 20, WIDTH, HEIGHT-20)
+        display.set_pen(0)
+
+        # Berechne sichtbaren Bereich dynamisch basierend auf verfügbarem Platz
+        available_height = HEIGHT - 20 - 6  # Abzüglich Titel und Margin
+        item_height = 30  # Box-Höhe plus Abstand
+        max_visible = min(available_height // item_height, len(menu_options))
+        total_options = len(menu_options)
+
+        # Bestimme Start-Index basierend auf aktueller Auswahl
+        if current_menu_option < max_visible // 2:
+            start_index = 0
+        elif current_menu_option >= total_options - max_visible // 2:
+            start_index = max(0, total_options - max_visible)
+        else:
+            start_index = current_menu_option - max_visible // 2
+
+        end_index = min(total_options, start_index + max_visible)
+
+        y_pos = 26
+        for i in range(start_index, end_index):
+            option = menu_options[i]
+            is_selected = (i == current_menu_option)
+
+            # Zeichne Auswahlrahmen für ausgewähltes Item
+            if is_selected:
+                display.set_pen(0)
+                display.rectangle(5, y_pos - 2, WIDTH - 10, 30)
+                display.set_pen(15)
+                display.rectangle(7, y_pos, WIDTH - 14, 26)
+                display.set_pen(0)
+
+            # Menüpunkt anzeigen mit besserer Zentrierung
+            display.text(option, 12, y_pos + 8, scale=2)
+
+            # Trennlinie (außer beim letzten Item)
+            if i < end_index - 1:
+                line_y = y_pos + 28
+                display.rectangle(15, line_y, WIDTH - 30, 1)
+
+            y_pos += 30
+
+        display.update()
+        finalize_render(screen, signature)
+        return
+    else:
+        # Hauptbildschirm - Zähler im schönen Design
+        main_bg_drawn = False
+        main_bg_file = get_main_bitmap_file()
+        if main_bg_file:
+            main_bg_drawn = draw_bitmap_from_file(0, 0, main_bg_file, WIDTH, HEIGHT)
+        if not main_bg_drawn:
+            for fallback_file in get_main_bitmap_fallback_files():
+                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                    main_bg_drawn = True
+                    break
+
+        # Titelbalken nach dem Hintergrund erneut setzen.
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.text("beanOS", 10, 2)
+
+        if daily_achievement_unlocked:
+            star_size = 16
+            icon_x = (WIDTH - star_size) // 2
+            icon_y = 0
+            star_bitmap = get_icon_map().get("★")
+            if star_bitmap:
+                for row in range(0, 32, 2):
+                    for col in range(0, 32, 2):
+                        byte_idx = row * 4 + (col // 8)
+                        bit_idx = 7 - (col % 8)
+                        if byte_idx < len(star_bitmap) and ((star_bitmap[byte_idx] >> bit_idx) & 1):
+                            display.set_pen(0)
+                            display.rectangle(icon_x + col // 2, icon_y + row // 2, 1, 1)
+
+        date_str = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_str, 1) - 49
+        display.set_pen(15)
+        display.text(date_str, date_x, 2)
+        if maintenance_warnings and maintenance_warning_hidden:
+            display.text("!", WIDTH - display.measure_text(date_str, 1) - 60, 2)
+        display.set_pen(0)
+
+        # Drei Boxen für die Getränke
+        box_width = 90
+        box_height = 60
+        box_spacing = 8
+        start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
+
+        terms = ["ESPRESSO", "CAPPUCCINO", "ANDERE"]
+        counts = [espresso_count, cappuccino_count, sum(drink_counts)]
+
+        for i, (term, count) in enumerate(zip(terms, counts)):
+            box_x = start_x + i * (box_width + box_spacing)
+            box_y = HEIGHT - box_height - 10
+
+            # Box-Rahmen
+            display.set_pen(0)
+            display.rectangle(box_x, box_y, box_width, box_height)
+            display.set_pen(15)
+            display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
+            display.set_pen(0)
+
+            # Zähler (große Zahl)
+            count_str = str(count)
+            count_width = display.measure_text(count_str, 3)
+            count_x = box_x + (box_width - count_width) // 2
+            display.text(count_str, count_x, box_y + 8, scale=3)
+
+            # Label (kleiner Text)
+            label_width = display.measure_text(term, 1)
+            label_x = box_x + (box_width - label_width) // 2
+            display.text(term, label_x, box_y + box_height - 15, scale=1)
+
+    display.update()
+    finalize_render(screen, signature)
+
+def clear_today_log_entries(log_file, date):
+    if file_exists(log_file):
+        with open(log_file, 'r') as file:
+            lines = file.readlines()
+
+        new_lines = []
+        for line in lines:
+            if line.startswith(date):
+                parts = line.strip().split(',')
+                parts[1] = '0'  # Reset espresso count
+                parts[2] = '0'  # Reset cappuccino count
+                for j in range(3, len(parts)):
+                    parts[j] = '0'  # Reset additional counts
+                new_lines.append(','.join(parts) + '\n')
+            else:
+                new_lines.append(line)
+        safe_write_file(log_file, ''.join(new_lines))
+        invalidate_log_cache()
+    # Nach dem Zurücksetzen auch die aktuellen Zähler im RAM zurücksetzen
+    global espresso_count, cappuccino_count, drink_counts
+    espresso_count = 0
+    cappuccino_count = 0
+    drink_counts = [0] * len(drink_menu_options)
+
+def load_counters_from_log(log_file):
+    global espresso_count, cappuccino_count, drink_counts
+    espresso_count = 0
+    cappuccino_count = 0
+    drink_counts = [0] * len(drink_menu_options)
+
+    if not file_exists(log_file):
+        return
+
+    today = format_date(time.localtime(current_date))
+    try:
+        with open(log_file, 'r') as file:
+            for line in file:
+                line = line.strip()
+                parts = line.split(',')
+                if len(parts) < 3 or parts[0] != today:
+                    continue
+                espresso_count = int(parts[1]) if parts[1].isdigit() else 0
+                cappuccino_count = int(parts[2]) if parts[2].isdigit() else 0
+                drink_counts = [0] * len(drink_menu_options)
+                for i in range(len(drink_counts)):
+                    column = i + 3
+                    if column < len(parts) and parts[column].isdigit():
+                        drink_counts[i] = int(parts[column])
+    except Exception as e:
+        debug(f"DEBUG: Failed to load today's counters: {e}")
+
+def button_pressed(pin):
+    global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time
+
+    last_interaction_time = time.time()  # Update last interaction time on button press
+    mark_ui_dirty()
+    button_name = {BUTTON_A: "A", BUTTON_B: "B", BUTTON_C: "C", BUTTON_UP: "UP", BUTTON_DOWN: "DOWN"}.get(pin, "Unknown")
+    debug(f"Button pressed: {button_name}, last interaction time updated")
+
+    # Notification-System (muss ganz am Anfang stehen)
+    if notification_active:
+        if handle_notification_input():
+            return
+
+    if battery_reminder_active:
+        if display.pressed(BUTTON_A):
+            battery_reminder_active = False
+            battery_reminder_count = 0
+            save_data(format_date(time.localtime(current_date)), espresso_count, cappuccino_count, drink_counts)
+            update_display(True)
+        return
+
+    if change_date_active:
+        temp_date += -86400 if display.pressed(BUTTON_UP) else 86400 if display.pressed(BUTTON_DOWN) else 0
+        if display.pressed(BUTTON_A):
+            current_date = temp_date
+            update_file(date_file, format_date(time.localtime(current_date)))
+            change_date_active, menu_active = False, False
+        elif display.pressed(BUTTON_C):
+            temp_date, change_date_active = current_date, False
+        update_display(False)
+        return
+
+    if view_statistics_active:
+        if display.pressed(BUTTON_UP):
+            statistics_page = (statistics_page - 1) % 4
+            update_display(True)
+            return
+        if display.pressed(BUTTON_DOWN):
+            statistics_page = (statistics_page + 1) % 4
+            update_display(True)
+            return
+        if statistics_page in (0, 1):
+            if display.pressed(BUTTON_A):
+                if statistics_window == 7:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 7
+                    build_statistics_cache()
+                    update_display(True)
+                return
+            if display.pressed(BUTTON_B):
+                if statistics_window == 30:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 30
+                    build_statistics_cache()
+                    update_display(True)
+                return
+            if display.pressed(BUTTON_C):
+                if statistics_window == 0:
+                    anti_ghosting_full_refresh()
+                else:
+                    statistics_window = 0
+                    build_statistics_cache()
+                    update_display(True)
+                return
+        elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
+            anti_ghosting_full_refresh()
+            return
+        if display.pressed(BUTTON_C):
+            view_statistics_active = False
+            statistics_page = 0
+            statistics_window = 7
+            anti_ghosting_full_refresh()
+            return
+        update_display(False)
+        return
+
+    if view_info_active:
+        if display.pressed(BUTTON_C):
+            view_info_active = False
+            menu_active = True
+        update_display(True)
+        return
+
+    if bean_pack_menu_active:
+        debug(f"DEBUG: bean_pack_menu_active is True, button pressed: {button_name}")
+        if display.pressed(BUTTON_UP):
+            # Packungsgröße verringern
+            bean_pack_size_index = (bean_pack_size_index - 1) % len(bean_pack_sizes)
+            debug(f"DEBUG: BUTTON_UP - bean_pack_size_index: {bean_pack_size_index}")
+            update_display(False)
+            return
+        elif display.pressed(BUTTON_DOWN):
+            # Packungsgröße erhöhen
+            bean_pack_size_index = (bean_pack_size_index + 1) % len(bean_pack_sizes)
+            debug(f"DEBUG: BUTTON_DOWN - bean_pack_size_index: {bean_pack_size_index}")
+            update_display(False)
+            return
+        elif display.pressed(BUTTON_A):
+            debug(f"DEBUG: BUTTON_A pressed in bean_pack_menu_active")
+            # Neue Packung beginnen - logge die ausgewählte Packungsgröße
+            global bean_pack_count
+            selected_size = bean_pack_sizes[bean_pack_size_index]
+            pack_entry = f'{format_date(time.localtime(current_date))},NEUE_PACKUNG:{selected_size}g'
+
+            # Stelle sicher, dass das Logfile existiert
+            if not file_exists(log_file):
+                headers = "Datum,Espresso,Cappuccino," + ",".join(drink_menu_options)
+                safe_write_file(log_file, headers + "\n")
+
+            # Füge den Packungseintrag hinzu
+            with open(log_file, 'a') as file:
+                file.write(pack_entry + "\n")
+            invalidate_log_cache()
+
+            # Erhöhe Bean Pack Counter
+            bean_pack_count += 1
+            debug(f"Bean pack count incremented: {bean_pack_count}")
+
+            # Zeige sofortige Bestätigung
+            show_notification("bean_pack", {"size": selected_size})
+
+            # Aktualisiere Anzeige sofort für neue Packung in der Liste
+            update_display(True)
+            debug(f"DEBUG: Added new pack entry: {pack_entry}")
+            return
+        elif display.pressed(BUTTON_C):
+            debug(f"DEBUG: BUTTON_C pressed in bean_pack_menu_active")
+            bean_pack_menu_active = False
+            menu_active = True
+            update_display(True)
+            return
+
+    if drink_menu_active:
+        if display.pressed(BUTTON_UP):
+            current_drink_menu_option = (current_drink_menu_option - 1) % len(drink_menu_options)
+            debug(f"BUTTON_UP pressed in drink_menu_active: {current_drink_menu_option}")
+            update_display(False)
+            return
+        elif display.pressed(BUTTON_DOWN):
+            current_drink_menu_option = (current_drink_menu_option + 1) % len(drink_menu_options)
+            update_display(False)
+            return
+        elif display.pressed(BUTTON_A):
+            if 0 <= current_drink_menu_option < len(drink_counts):
+                drink_counts[current_drink_menu_option] += 1
+                save_data(format_date(time.localtime(current_date)), espresso_count, cappuccino_count, drink_counts)
+                check_achievements()  # Prüfe Achievements nach Getränk
+            drink_menu_active = False  # Menü schließen
+            menu_active = False  # Zurück zum Hauptbildschirm
+            update_display(True)
+            return
+        elif display.pressed(BUTTON_C):
+            drink_menu_active = False
+            menu_active = False
+            update_display(True)
+            return
+
+    if view_maintenance_history_active:
+        global maintenance_history_selected, maintenance_history_scroll
+        wartungstypen = [
+            ("cleaning", "Reinigung"),
+            ("descaling", "Entkalken"),
+            ("brew_group_cleaning", "Brühgruppe reinigen"),
+            ("grinder_cleaning", "Mühle reinigen"),
+            ("deep_cleaning", "Grundreinigung")
+        ]
+        if display.pressed(BUTTON_UP):
+            maintenance_history_selected = (maintenance_history_selected - 1) % len(wartungstypen)
+            update_display(False)
+            return
+        if display.pressed(BUTTON_DOWN):
+            maintenance_history_selected = (maintenance_history_selected + 1) % len(wartungstypen)
+            update_display(False)
+            return
+        if display.pressed(BUTTON_A):
+            # Wartungseintrag auf heute setzen
+            typ = wartungstypen[maintenance_history_selected][0]
+            datum = format_date(time.localtime(current_date))
+            wartung_eintrag = f'{datum},WARTUNG:{typ}'
+            if not file_exists(log_file):
+                headers = "Datum,Espresso,Cappuccino," + ",".join(drink_menu_options)
+                safe_write_file(log_file, headers + "\n")
+            with open(log_file, 'a') as file:
+                file.write(wartung_eintrag + "\n")
+            invalidate_log_cache()
+            status = load_maintenance_status()
+            today_num = int(time.mktime(time.localtime(current_date)) // 86400)
+            status[typ] = today_num
+            if typ == "brew_group_cleaning":
+                total_drinks = espresso_count + cappuccino_count + sum(drink_counts)
+                status["brew_group_cleaning_drinks"] = total_drinks
+            save_maintenance_status(status)
+            # Wartungswarnung zurücksetzen da eine Wartung durchgeführt wurde
+            maintenance_warning_hidden = False
+            check_achievements()  # Prüfe Achievements nach Wartung
+            update_display(True)
+            return
+        if display.pressed(BUTTON_C):
+            view_maintenance_history_active = False
+            menu_active = True
+            update_display(True)
+            return
+        # No changes made, no update needed
+        return
+
+    if view_achievements_active:
+        # Lade erreichte Achievements für Navigation
+        achievements = load_achievements()
+        definitions = get_achievement_definitions()
+
+        # Erstelle die gleiche Liste wie im Display
+        display_items = []
+
+        # Erreichte Achievements sammeln (nach Datum sortiert)
+        reached_achievements = []
+        for key, achievement in definitions.items():
+            if key in achievements:
+                reached_achievements.append((key, achievements[key], achievement))
+        reached_achievements.sort(key=lambda x: x[1], reverse=True)
+
+        # Unvollständige Streaks hinzufügen
+        current_streak = calculate_coffee_streak()
+        for key in ["streak_7", "streak_30", "streak_100"]:
+            if key not in achievements:
+                display_items.append(("incomplete", key, definitions[key], current_streak))
+
+        # Erreichte Achievements hinzufügen
+        for key, date, achievement in reached_achievements:
+            display_items.append(("complete", key, achievement, date))
+
+        if display_items:
+            if display.pressed(BUTTON_UP):
+                achievement_selected = (achievement_selected - 1) % len(display_items)
+                update_display(False)
+                return
+            if display.pressed(BUTTON_DOWN):
+                achievement_selected = (achievement_selected + 1) % len(display_items)
+                update_display(False)
+                return
+
+        if display.pressed(BUTTON_C):
+            view_achievements_active = False
+            menu_active = True
+            achievement_selected = 0  # Reset selection
+            update_display(True)
+            return
+        # No changes made, no update needed
+        return
+
+    if display.pressed(BUTTON_UP):
+        current_menu_option = (current_menu_option - 1) % len(menu_options) if menu_active else 0
+        menu_active = True if not menu_active else menu_active
+        debug(f"BUTTON_UP pressed: {current_menu_option}, menu_active: {menu_active}")
+        update_display(False)
+        return
+    if display.pressed(BUTTON_DOWN):
+        current_menu_option = (current_menu_option + 1) % len(menu_options) if menu_active else 0
+        if not menu_active:
+            save_data(format_date(time.localtime(current_date)), espresso_count, cappuccino_count, drink_counts)
+            current_date += 86400
+            update_file(date_file, format_date(time.localtime(current_date)))
+            espresso_count = 0
+            cappuccino_count = 0
+            battery_reminder_count += 1
+            drink_counts = [0] * len(drink_menu_options)  # Reset additional counts
+            battery_reminder_active = battery_reminder_count >= 10
+            button_press_count = 0
+            daily_achievement_unlocked = False  # Achievement-Icon für neuen Tag zurücksetzen
+            check_achievements()  # Streak-Achievements bei Pausentagen ggf. zurücksetzen
+            update_display(True)
+        else:
+            # Menu navigation uses partial update for fluid scrolling
+            update_display(False)
+            return
+
+    if display.pressed(BUTTON_A):
+        if menu_active:
+            if current_menu_option == 0:
+                bean_pack_menu_active = True
+                menu_active = False  # Schließe Hauptmenü
+            elif current_menu_option == 1:
+                view_statistics_active = True
+                menu_active = False  # Schließe Hauptmenü
+                statistics_page = 0  # Immer mit Seite 0 starten
+                statistics_window = 7
+            elif current_menu_option == 2:
+                clear_today_log_entries(log_file, format_date(time.localtime(current_date)))
+                espresso_count, cappuccino_count = 0, 0
+                menu_active = False  # Schließe Hauptmenü
+            elif current_menu_option == 3:
+                change_date_active, temp_date = True, current_date
+                menu_active = False  # Schließe Hauptmenü
+            elif current_menu_option == 4:
+                view_maintenance_history_active = True
+                menu_active = False
+                update_display(True)
+            elif current_menu_option == 5:
+                view_achievements_active = True
+                menu_active = False
+                update_display(True)
+            elif current_menu_option == 6:
+                view_info_active = True
+                menu_active = False  # Schließe Hauptmenü
+            update_display(True)
+            return
+        espresso_count += 1
+        button_press_count += 1
+        check_achievements()  # Prüfe Achievements nach Espresso
+
+    if display.pressed(BUTTON_B):
+        if not menu_active:
+            cappuccino_count += 1
+            button_press_count += 1
+            check_achievements()  # Prüfe Achievements nach Cappuccino
+
+    if display.pressed(BUTTON_C):
+        if menu_active:
+            if change_date_active: change_date_active = False
+            elif view_statistics_active: view_statistics_active = False
+            elif view_info_active: view_info_active = False
+            else: menu_active = False
+            update_display(True)
+        else:
+            # Button C im Hauptbildschirm öffnet das Getränkemenü (other drinks)
+            drink_menu_active = True
+        update_display(False)
+        return
+
+    # Entferne die Zählung von drink_counts[-1] außerhalb des Untermenüs
+
+    update_display(False)
+    if button_press_count >= 10:
+        update_display(True)
+        button_press_count = 0
+    save_data(format_date(time.localtime(current_date)), espresso_count, cappuccino_count, drink_counts)
+
+current_date = get_from_file(date_file, time.mktime((2025, 2, 5, 0, 0, 0, 0, 0, -1)), parse_date)
+count_values = get_from_file(count_file, "0,0,0").split(',')
+# Robust gegen zu viele/wenige Werte
+espresso_count = int(count_values[0]) if len(count_values) > 0 else 0
+cappuccino_count = int(count_values[1]) if len(count_values) > 1 else 0
+battery_reminder_count = int(count_values[2]) if len(count_values) > 2 else 0
+button_press_count, temp_date, refresh_count = 0, current_date, 0
+
+gc.collect()
+try:
+    load_counters_from_log(log_file)
+except MemoryError:
+    gc.collect()
+    print("MemoryError in: load_counters")
+gc.collect()
+if DEBUG:
+    try:
+        print("Memory free at startup:", gc.mem_free())
+    except Exception:
+        pass
+
+# Lade Bean Pack Counter
+try:
+    bean_pack_count = calculate_bean_pack_count()
+except MemoryError:
+    gc.collect()
+    bean_pack_count = 0
+    print("MemoryError in: bean_pack_count")
+debug(f"Bean pack count initialized: {bean_pack_count}")
+
+debug("Counters initialized")
+
+led.value(1)
+gc.collect()
+try:
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(15)
+    display.clear()
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+    display.text("beanOS", 10, 2)
+    display.set_pen(0)
+    display.update()
+except MemoryError:
+    gc.collect()
+    print("MemoryError in: startup_screen")
+gc.collect()
+last_interaction_time = time.time()
+debounce_time = 0.1
+last_button_press_time = {BUTTON_A: 0, BUTTON_B: 0, BUTTON_C: 0, BUTTON_UP: 0, BUTTON_DOWN: 0}
+
+while True:
+    current_time = time.time()
+    for btn in [BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN]:
+        if display.pressed(btn):
+            if display.pressed(btn) and (current_time - last_button_press_time[btn] > debounce_time):
+                button_pressed(btn)
+                last_button_press_time[btn] = current_time
+                break
+        else:
+            last_button_press_time[btn] = 0
+
+    # Während Statistik- und Achievement-Ansichten den Sleep-Timer pausieren.
+    if view_statistics_active or view_achievements_active:
+        last_interaction_time = time.time()
+    elif time.time() - last_interaction_time > 15:
+        # Nicht in den Schlafmodus gehen, wenn eine Wartungswarnung angezeigt wird
+        maintenance_warnings = check_maintenance_warnings()
+        if not (maintenance_warnings and not maintenance_warning_hidden):
+            nap()

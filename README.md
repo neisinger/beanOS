@@ -341,7 +341,7 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 ### Installationsschritte
 1. Verbinden Sie Ihr Badger2040 über USB mit Ihrem Computer
 2. Öffnen Sie Thonny IDE und stellen Sie sicher, dass das Gerät erkannt wird
-3. Kopieren Sie die Dateien `main.py`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dem Badger2040
+3. Kopieren Sie die Dateien `main.py`, `bean_app.mpy`, `ui_bitmaps.py` und `icon_bitmaps.py` in dasselbe Verzeichnis auf dem Badger2040
 4. Optional: Falls Sie die Wartungsintervalle anpassen möchten, kopieren Sie zusätzlich `maintenance_config.json` in dasselbe Verzeichnis
 5. Für Main- und Sleep-Hintergrund zusätzlich `images/pixelart/main_296x128.bin` und `images/pixelart/sleep_296x128.bin` nach `images/pixelart/` auf dem Badger kopieren
 6. Starten Sie das Gerät neu oder führen Sie `main.py` aus
@@ -351,7 +351,7 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 ### Sichere Aktualisierung auf v2.7.0
 1. Laden Sie das Quellarchiv des Releases herunter: https://github.com/neisinger/beanOS/releases/tag/v2.7.0
 2. Sichern Sie auf dem Badger2040 mindestens `kaffee_log.csv`, `achievements.json`, `maintenance_status.json`, `current_date.txt` und `current_counts.txt`.
-3. Kopieren Sie aus dem Release nur die Programmdaten: `main.py`, `ui_bitmaps.py`, `icon_bitmaps.py` und bei Bedarf die Dateien in `images/pixelart/`.
+3. Kopieren Sie aus dem Release nur die Programmdaten: `main.py`, `bean_app.mpy`, `ui_bitmaps.py`, `icon_bitmaps.py` und bei Bedarf die Dateien in `images/pixelart/`.
 4. Überschreiben Sie dabei keine der in Schritt 2 gesicherten Nutzerdaten-Dateien.
 5. Starten Sie das Gerät neu oder führen Sie die neue `main.py` aus.
 6. Prüfen Sie anschließend kurz `main.py`: Die Versionsanzeige sollte `2.7.0` zeigen.
@@ -359,7 +359,8 @@ So installieren Sie beanOS auf Ihrem Badger2040:
 Falls eine Aktualisierung fehlschlägt, können Sie die gesicherten Nutzerdaten unverändert zurückkopieren und danach die vorherige `main.py` wiederherstellen.
 
 ### Erforderliche Dateien
-- **main.py** - Hauptanwendung
+- **main.py** - Kleiner Lade-Bootstrap
+- **bean_app.mpy** - Vorkompilierte Hauptanwendung (MicroPython-Bytecode)
 - **ui_bitmaps.py** - UI- und Benachrichtigungs-Bitmaps
 - **icon_bitmaps.py** - Icon-Definitionen für Achievements und Menüelemente
 - **images/pixelart/main_296x128.bin** - Vollbild-Hintergrund für den Hauptbildschirm
@@ -717,7 +718,7 @@ Prüft alle Achievement-Bedingungen und schaltet neue frei.
 if total_coffee >= 100 and "milestone_100" not in achievements:
     unlock_achievement("milestone_100")
 
-# Streak Achievement  
+# Streak Achievement
 if calculate_coffee_streak() >= 7 and "streak_7" not in achievements:
     unlock_achievement("streak_7")
 
@@ -736,7 +737,7 @@ Berechnet Gesamtstatistiken durch Parsen des kompletten CSV-Logs.
 ```python
 (
     total_espresso,      # int: Gesamtanzahl Espresso
-    total_cappuccino,    # int: Gesamtanzahl Cappuccino  
+    total_cappuccino,    # int: Gesamtanzahl Cappuccino
     total_other_drinks,  # list[int]: Andere Getränke
     first_date           # str: Erstes Datum im Log (DD.MM.YYYY)
 )
@@ -1008,7 +1009,7 @@ Der Hauptbildschirm zeigt die täglichen Kaffeezähler in drei großen Boxen an.
 
 #### Tasten
 - **A**: Erhöht den Espresso-Zähler
-- **B**: Erhöht den Cappuccino-Zähler  
+- **B**: Erhöht den Cappuccino-Zähler
 - **C**: Öffnet das Getränkemenü für zusätzliche Getränke
 - **UP**: Öffnet das Hauptmenü
 - **DOWN**: Schaltet das Gerät in den Ruhemodus
@@ -1026,7 +1027,7 @@ Das zentrale Navigationsmenü mit allen Hauptfunktionen.
 
 #### Tasten
 - **A**: Wählt die ausgewählte Option aus
-- **C**: Schließt das Menü  
+- **C**: Schließt das Menü
 - **UP** & **DOWN**: Navigation im Menü
 
 #### Menüoptionen
@@ -1340,7 +1341,7 @@ Bei korrupten Dateien:
 
 ### v2.3.3
 - 📝 **Documentation**: Comprehensive code documentation and comments
-- 🏗️ **Architecture**: Improved code structure and organization  
+- 🏗️ **Architecture**: Improved code structure and organization
 - 📖 **README**: Extended technical documentation for developers
 - 🔧 **Code Quality**: Added docstrings and inline comments throughout
 
@@ -1353,7 +1354,7 @@ Bei korrupten Dateien:
 - 🐛 **Fixed**: Button B now correctly increments cappuccino count
 - 🏆 **Improved**: Achievement checking for cappuccino button restored
 
-### v2.3.0 
+### v2.3.0
 - 🏆 **New**: Complete achievement system with 20+ achievements
 - 🔧 **New**: Smart maintenance reminders with visual warnings
 - 📊 **Improved**: Enhanced statistics and tracking
