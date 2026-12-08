@@ -1,4 +1,4 @@
-# beanOS v3.1 Release Notes
+# beanOS v3.1.1 Release Notes
 
 ## Overview
 
@@ -12,7 +12,12 @@
 
 ---
 
-## What's New in v3.1
+## What's New in v3.1.1
+
+### Statistics and beanAI Hotfix
+- **GETRÄNKE**: Correct umlaut title
+- **A/B Navigation**: Statistics window switching now declares cache/state globals and resets cache safely
+- **beanAI Layout**: Two-column DATA MATRIX and compact FORECAST remain within the 108-pixel content area
 
 ### beanAI Layout (Updated)
 - **DATA MATRIX**: 148-pixel two-column layout for data, seasonal progress, and model status
@@ -182,7 +187,7 @@ Seasonal weights are released only after at least 365 tracked days.
 
 ---
 
-**Version**: 3.1
+**Version**: 3.1.1
 **Commit Hash**: 0d86b4e  
 **Branches**: 
 - `stage2-fixes`: Learning status corrections

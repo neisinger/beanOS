@@ -297,7 +297,7 @@ body += text(10, 116, "UP/DOWN: Datum  A: Übernehmen  C: Abbrechen", 1)
 save("date_change_screen.svg", body)
 
 body = title("Information")
-body += text(12, 44, "beanOS v3.1", 2)
+body += text(12, 44, "beanOS v3.1.1", 2)
 body += text(12, 64, "Entwickelt von:", 1)
 body += text(120, 64, "Joao Neisinger", 1)
 body += text(12, 82, "Lizenz:", 1)
