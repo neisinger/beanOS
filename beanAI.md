@@ -561,15 +561,14 @@ NACH NEUEN GETRÄNKEDATEN:
 
 ---
 
-## LED als Aktivitätsanzeige
+## LED als KI-Anzeige
 
-Die LED auf GPIO 25 zeigt ausschließlich synchrone Ridge-Arbeit:
+Die LED auf GPIO 25 zeigt an, dass die beanAI-Konsole aktiv ist:
 
-- Leuchtend während `ridge_solve()` für den 28-Tage-Backtest läuft
-- Leuchtend während eines möglichen Volltrainings mit allen Daten läuft
-- Aus bei Start, Wartezeit und normaler Display-Nutzung
+- Leuchtend, solange eine der drei beanAI-Seiten offen ist
+- Aus in allen anderen Ansichten, bei Start und in der Wartezeit
 
-Beim normalen Seitenzeichnen ist kein dauernder KI-Hintergrundprozess aktiv. Die LED ist daher kein Modellstatus und kein „Modell aktiv“-Signal. Sie zeigt nur, dass das Gerät gerade eine kurze lokale Berechnung ausführt.
+Die LED ist damit keine Berechnungsanzeige für einzelne Millisekunden. Sie zeigt „KI läuft/interaktiv genutzt“. Die eigentliche Ridge-Berechnung kann dabei synchron beim Öffnen oder Wechseln einer Seite ausgeführt werden.
 
 ---
 

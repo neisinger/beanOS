@@ -56,8 +56,8 @@
   - Displays: MAE in days + comparison period
 
 ### LED Activity Signal (New)
-- GPIO 25 turns on only during synchronous Ridge calculations
-- The LED remains off during startup, waiting, and normal display operation
+- GPIO 25 stays on while the beanAI console is open
+- The LED turns off when leaving beanAI for another view
 
 ### Brain Persistence (New)
 - **File**: `brain.json` stored in device root
@@ -171,7 +171,7 @@
 
 ---
 
-**Version**: 2.0  
+**Version**: 3.0
 **Commit Hash**: 0d86b4e  
 **Branches**: 
 - `stage2-fixes`: Learning status corrections
