@@ -366,7 +366,7 @@ WIDTH, HEIGHT = 296, 128
 # Hardware button pin assignments
 BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN, LED = badger2040.BUTTON_A, badger2040.BUTTON_B, badger2040.BUTTON_C, badger2040.BUTTON_UP, badger2040.BUTTON_DOWN, 25
 
-# Initialize LED pin for status indication
+# Initialize LED pin for local computation activity indication
 led = machine.Pin(LED, machine.Pin.OUT)
 
 # =============================================================================
@@ -516,10 +516,10 @@ MAINTENANCE_TASKS = [
 # =============================================================================
 
 # Main menu options (German labels for user interface)
-menu_options = ["Bohnen", "Statistiken anzeigen", "Tagesstatistiken zurücksetzen", "Datum ändern", "Wartungshistorie", "Achievements", "Information"]
+menu_options = ["Bohnen", "Statistik-Matrix", "beanAI Konsole", "Tag reset", "Datum ändern", "Wartungshistorie", "Achievements", "Information"]
 
 # Menu state variables - control which screen/mode is currently active
-current_menu_option, menu_active, change_date_active, view_statistics_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False
+current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
 version = "2.7.0"
@@ -643,9 +643,10 @@ maintenance_history_scroll = 0            # Scroll offset for maintenance histor
 # Achievement menu navigation
 achievement_selected = 0                   # Currently selected achievement
 
-# Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen, 3-5 beanAI
-statistics_page = 3
+# Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen
+statistics_page = 0
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
+beanai_page = 0  # 0 Status, 1 Vorhersage, 2 Datenbasis
 statistics_refresh_count = 0
 statistics_cache_key = None
 statistics_cache = None
@@ -2125,7 +2126,9 @@ def get_learning_status(cache):
     base_mae = mae_sum / backtest_count if backtest_count else None
 
     test_start = target_ord - 28
+    led.value(1)
     test_weights, test_training_count = ridge_solve(values, test_start - 2)
+    led.value(0)
 
     ridge_mae_sum = 0
     ridge_common_count = 0
@@ -2146,11 +2149,15 @@ def get_learning_status(cache):
     full_weights = None
     full_training_count = 0
     model_released = False
+    model_available = False
     if test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
         if model_mae <= base_mae * 0.90:
+            led.value(1)
             full_weights, full_training_count = ridge_solve(values, target_ord - 1)
+            led.value(0)
             if full_weights is not None and full_training_count >= 42:
                 model_released = True
+                model_available = True
                 # Save newly released weights to brain file
                 save_brain_weights(full_weights, full_training_count, target_ord)
     
@@ -2161,14 +2168,14 @@ def get_learning_status(cache):
             # Use saved weights for prediction
             full_weights = saved_weights
             full_training_count = saved_count
-            # model_released stays False but we can use the weights
+            model_available = True
 
     # Determine status and method
     prediction = None
     method = None
     unmet_condition = None
     
-    if model_released:
+    if model_available:
         base_for_tomorrow = base_drink_prediction(target_ord + 1, values)
         prediction = ridge_prediction(full_weights, target_ord + 1, values, base_for_tomorrow)
         if prediction is None:
@@ -2248,7 +2255,7 @@ def get_learning_status(cache):
 
     # Additional model status for display (Seite 4)
     model_status = None
-    if model_released:
+    if model_available and full_training_count >= 42:
         model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
     elif test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
         # Model almost released, show why not
@@ -2695,20 +2702,14 @@ def draw_statistics_view():
     display.set_pen(15)
     display.set_font("bitmap8")
 
-    if statistics_page in (3, 4, 5):
-        display.text("beanAI", 10, 2)
-        date_text = format_date(time.localtime(current_date))
-        date_x = WIDTH - display.measure_text(date_text, 1) - 49
-        display.text(date_text, date_x, 2)
+    titles = ("GETRAENKE", "WOCHENTAGE", "BOHNEN")
+    display.text(titles[statistics_page], 10, 2)
+    if cache["first_date"]:
+        start_text = "seit " + cache["first_date"]
     else:
-        titles = ("Getränke", "Wochentage", "Bohnen")
-        display.text(titles[statistics_page], 10, 2)
-        if cache["first_date"]:
-            start_text = "seit " + cache["first_date"]
-        else:
-            start_text = "seit --.--.----"
-        start_x = WIDTH - display.measure_text(start_text, 1) - 6
-        display.text(start_text, start_x, 2)
+        start_text = "seit --.--.----"
+    start_x = WIDTH - display.measure_text(start_text, 1) - 6
+    display.text(start_text, start_x, 2)
 
     display.set_pen(0)
     display.rectangle(0, 20, WIDTH, HEIGHT - 20)
@@ -2821,73 +2822,6 @@ def draw_statistics_view():
             
             display.text(status_text, 8, 108, scale=1)
 
-    elif statistics_page in (3, 4, 5):
-        score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status = get_learning_status(cache)
-        display.set_pen(0)
-
-        if statistics_page == 3:
-            level = min(5, 1 + score // 20)
-            display.text("beanAI STATUS", 8, 26, scale=2)
-            display.text(label, 8, 48, scale=1)
-            display.text(detail, 8, 64, scale=1)
-            display.text("LEVEL " + str(level) + " / 5", 8, 82, scale=2)
-
-            bar_x = 8
-            bar_y = 104
-            bar_width = 280
-            bar_height = 10
-            display.rectangle(bar_x, bar_y, bar_width, bar_height)
-            display.set_pen(15)
-            display.rectangle(bar_x + 1, bar_y + 1, bar_width - 2, bar_height - 2)
-            display.set_pen(0)
-            fill_width = (bar_width - 2) * score // 100
-            if fill_width > 0:
-                display.rectangle(bar_x + 1, bar_y + 1, fill_width, bar_height - 2)
-
-            display.text(str(score) + "% Profilstaerke", 8, 118, scale=1)
-
-        elif statistics_page == 4:
-            day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
-            tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
-            display.text("VORHERSAGE", 8, 26, scale=2)
-            display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
-            if prediction is not None:
-                display.text(str(prediction) + " Kaffees", 8, 68, scale=3)
-                display.text(method, 8, 94, scale=1)
-                if model_status is not None:
-                    display.text(model_status, 8, 104, scale=1)
-                if base_mae is not None:
-                    if method == "Modell" and model_mae is not None:
-                        mae_text = str(round_one(model_mae)).replace('.', ',')
-                    else:
-                        mae_text = str(round_one(base_mae)).replace('.', ',')
-                    display.text("MAE im Rücktest: " + mae_text + " | " + str(backtest_count) + " Tage", 8, 112, scale=1)
-                else:
-                    display.text("Vergleiche: 0 Tage", 8, 112, scale=1)
-            else:
-                display.text("Zu wenig Daten", 8, 68, scale=2)
-                display.text(method, 8, 94, scale=1)
-                if model_status is not None:
-                    display.text(model_status, 8, 104, scale=1)
-                display.text("Vergleiche: " + str(backtest_count) + " Tage", 8, 112, scale=1)
-
-        else:
-            used_days = len([value for value in cache["day_totals"].values() if value > 0])
-            weekday_days = [False] * 7
-            for ord_value in range(cache["today_ordinal"] - cache["tracking_days"], cache["today_ordinal"]):
-                date_str = ordinal_to_date(ord_value)
-                if cache["day_totals"].get(date_str, 0) > 0:
-                    weekday = weekday_of_date(date_str)
-                    if 0 <= weekday < 7:
-                        weekday_days[weekday] = True
-            weekday_covered = len([used for used in weekday_days if used])
-
-            display.text("DATENBASIS", 8, 26, scale=2)
-            display.text(detail, 8, 48, scale=1)
-            display.text("Kaffeetage: " + str(used_days), 8, 66, scale=1)
-            display.text("Tage ohne Kaffee: " + str(max(0, cache["tracking_days"] - used_days)), 8, 86, scale=1)
-            display.text("Wochentage: " + str(weekday_covered) + " von 7", 8, 112, scale=1)
-
     if statistics_page in (0, 1):
         display.set_pen(15)
         display.rectangle(0, 118, WIDTH, 10)
@@ -2902,6 +2836,93 @@ def draw_statistics_view():
             else:
                 display.set_pen(0)
             display.text(label, x_positions[i], 120, scale=1)
+
+
+def draw_beanai_view():
+    cache = build_statistics_cache()
+    score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status = get_learning_status(cache)
+    day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+    display.set_pen(15)
+    display.clear()
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+    display.set_font("bitmap8")
+    display.text("beanAI // NEURAL CORE", 8, 2)
+    date_text = format_date(time.localtime(current_date))
+    date_x = WIDTH - display.measure_text(date_text, 1) - 49
+    display.text(date_text, date_x, 2)
+
+    display.set_pen(0)
+    display.rectangle(0, 20, WIDTH, HEIGHT - 20)
+    display.set_pen(15)
+    display.rectangle(0, 21, WIDTH, HEIGHT - 22)
+    display.set_pen(0)
+
+    if beanai_page == 0:
+        level = min(5, 1 + score // 20)
+        display.text("STATUS // SIGNAL", 8, 26, scale=2)
+        display.text("Profil: " + label, 8, 48, scale=1)
+        display.text("Historie: " + detail, 8, 62, scale=1)
+        display.text("Pipeline: " + method, 8, 76, scale=1)
+        display.text("Level " + str(level) + "/5", 8, 92, scale=2)
+        display.rectangle(8, 106, 280, 10)
+        display.set_pen(15)
+        display.rectangle(9, 107, 278, 8)
+        display.set_pen(0)
+        fill_width = 278 * score // 100
+        if fill_width > 0:
+            display.rectangle(9, 107, fill_width, 8)
+        display.text(str(score) + "% Signalstaerke", 8, 118, scale=1)
+
+    elif beanai_page == 1:
+        tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
+        display.text("FORECAST // T+1", 8, 26, scale=2)
+        display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
+
+        if prediction is not None:
+            display.text(str(prediction) + " Kaffees", 8, 66, scale=3)
+            display.text("Engine: " + method, 8, 94, scale=1)
+            if model_status is not None:
+                display.text(model_status, 8, 104, scale=1)
+            if base_mae is not None:
+                base_text = str(round_one(base_mae)).replace('.', ',')
+                if model_mae is not None:
+                    model_text = str(round_one(model_mae)).replace('.', ',')
+                else:
+                    model_text = "n/a"
+                display.text("MAE B:" + base_text + " M:" + model_text + " T:" + str(backtest_count), 8, 112, scale=1)
+            else:
+                display.text("MAE: keine Vergleichsdaten", 8, 112, scale=1)
+        else:
+            display.text("Noch keine Prognose", 8, 66, scale=2)
+            display.text("Engine: " + method, 8, 94, scale=1)
+            display.text("T:" + str(backtest_count) + " Vergleichstage", 8, 112, scale=1)
+
+    else:
+        values = load_drink_history(cache)
+        used_days = len(values)
+        weekday_days = [False] * 7
+        for ord_value in values:
+            weekday = weekday_of_date(ordinal_to_date(ord_value))
+            if 0 <= weekday < 7:
+                weekday_days[weekday] = True
+        weekday_covered = len([used for used in weekday_days if used])
+        ridge_examples = count_ridge_examples(values, cache["today_ordinal"] - 1)
+
+        display.text("DATA MATRIX", 8, 26, scale=2)
+        display.text(detail, 8, 48, scale=1)
+        display.text("Kaffeetage: " + str(used_days), 8, 64, scale=1)
+        display.text("Wochentage: " + str(weekday_covered) + "/7", 8, 80, scale=1)
+        display.text("Ridge-Beispiele: " + str(ridge_examples) + "/42", 8, 96, scale=1)
+        if model_status is not None:
+            display.text(model_status, 8, 112, scale=1)
+
+    display.set_pen(15)
+    display.rectangle(0, 118, WIDTH, 10)
+    display.set_pen(0)
+    display.text("UP/DOWN Seite  C Zurueck", 8, 120, scale=1)
 
 
 def build_render_signature(screen, maintenance_warnings):
@@ -2933,6 +2954,8 @@ def build_render_signature(screen, maintenance_warnings):
         return (current_date, temp_date)
     if screen == "statistics":
         return (statistics_page, statistics_window, log_write_counter, current_date, statistics_refresh_count)
+    if screen == "beanai":
+        return (beanai_page, log_write_counter, current_date, statistics_refresh_count)
     if screen == "info":
         return (version, current_date)
     if screen == "drink_menu":
@@ -2950,7 +2973,7 @@ def build_render_signature(screen, maintenance_warnings):
     )
 
 def update_display(full_update=False):
-    global statistics_page, menu_active, achievement_selected, maintenance_history_scroll
+    global statistics_page, beanai_page, menu_active, achievement_selected, maintenance_history_scroll
 
     # Prüfe zuerst auf Benachrichtigungen
     if handle_notification_display():
@@ -2968,6 +2991,8 @@ def update_display(full_update=False):
         screen = "battery"
     elif change_date_active:
         screen = "change_date"
+    elif view_beanai_active:
+        screen = "beanai"
     elif view_statistics_active:
         screen = "statistics"
     elif view_info_active:
@@ -3406,6 +3431,12 @@ def update_display(full_update=False):
     elif view_statistics_active:
         menu_active = False
         draw_statistics_view()
+        display.update()
+        finalize_render(screen, signature)
+        return
+    elif view_beanai_active:
+        menu_active = False
+        draw_beanai_view()
         display.update()
         finalize_render(screen, signature)
         return
@@ -3855,7 +3886,7 @@ def load_counters_from_log(log_file):
         debug(f"DEBUG: Failed to load today's counters: {e}")
 
 def button_pressed(pin):
-    global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time
+    global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_beanai_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, beanai_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time
 
     last_interaction_time = time.time()  # Update last interaction time on button press
     mark_ui_dirty()
@@ -3889,16 +3920,16 @@ def button_pressed(pin):
     if view_statistics_active:
         if display.pressed(BUTTON_C):
             view_statistics_active = False
-            statistics_page = 3
+            statistics_page = 0
             statistics_window = 7
             anti_ghosting_full_refresh()
             return
         if display.pressed(BUTTON_UP):
-            statistics_page = (statistics_page - 1) % 6
+            statistics_page = (statistics_page - 1) % 3
             update_display(True)
             return
         if display.pressed(BUTTON_DOWN):
-            statistics_page = (statistics_page + 1) % 6
+            statistics_page = (statistics_page + 1) % 3
             update_display(True)
             return
         if statistics_page in (0, 1):
@@ -3930,6 +3961,23 @@ def button_pressed(pin):
                 return
         elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
             anti_ghosting_full_refresh()
+            return
+        update_display(False)
+        return
+
+    if view_beanai_active:
+        if display.pressed(BUTTON_C):
+            view_beanai_active = False
+            beanai_page = 0
+            anti_ghosting_full_refresh()
+            return
+        if display.pressed(BUTTON_UP):
+            beanai_page = (beanai_page - 1) % 3
+            update_display(True)
+            return
+        if display.pressed(BUTTON_DOWN):
+            beanai_page = (beanai_page + 1) % 3
+            update_display(True)
             return
         update_display(False)
         return
@@ -4141,24 +4189,28 @@ def button_pressed(pin):
             elif current_menu_option == 1:
                 view_statistics_active = True
                 menu_active = False  # Schließe Hauptmenü
-                statistics_page = 3  # Lernbewertung zuerst anzeigen
+                statistics_page = 0
                 statistics_window = 7
             elif current_menu_option == 2:
+                view_beanai_active = True
+                menu_active = False
+                beanai_page = 0
+            elif current_menu_option == 3:
                 clear_today_log_entries(log_file, format_date(time.localtime(current_date)))
                 espresso_count, cappuccino_count = 0, 0
                 menu_active = False  # Schließe Hauptmenü
-            elif current_menu_option == 3:
+            elif current_menu_option == 4:
                 change_date_active, temp_date = True, current_date
                 menu_active = False  # Schließe Hauptmenü
-            elif current_menu_option == 4:
+            elif current_menu_option == 5:
                 view_maintenance_history_active = True
                 menu_active = False
                 update_display(True)
-            elif current_menu_option == 5:
+            elif current_menu_option == 6:
                 view_achievements_active = True
                 menu_active = False
                 update_display(True)
-            elif current_menu_option == 6:
+            elif current_menu_option == 7:
                 view_info_active = True
                 menu_active = False  # Schließe Hauptmenü
             update_display(True)
@@ -4177,6 +4229,7 @@ def button_pressed(pin):
         if menu_active:
             if change_date_active: change_date_active = False
             elif view_statistics_active: view_statistics_active = False
+            elif view_beanai_active: view_beanai_active = False
             elif view_info_active: view_info_active = False
             else: menu_active = False
             update_display(True)
@@ -4474,7 +4527,7 @@ debug(f"Bean pack count initialized: {bean_pack_count}")
 
 debug("Counters initialized")
 
-led.value(1)
+led.value(0)
 gc.collect()
 try:
     update_display(True)

@@ -263,11 +263,11 @@ Automatisches Lernen von Trinkmustern:
 5. Zweiter Ridge-Lauf erfolgreich
 
 Sobald alle Bedingungen erfüllt sind:
-- Status wechselt zu "**Modell**" auf Seite 4
+- Der Status wechselt auf der Vorhersageseite zu "**Modell**"
 - Gewichte werden in `brain.json` gespeichert
-- Beim Neustart werden Gewichte automatisch geladen
+- Beim nächsten beanAI/Prognose-Aufruf werden Gewichte geladen
 
-**Status-Anzeige auf Seite 4:**
+**Status-Anzeige auf der Vorhersageseite:**
 ```text
 Modell                        (wenn Ridge freigegeben)
 Modell: 23/42 Beispiele      (wie viele bis Freigabe)
@@ -293,8 +293,8 @@ Trainierte Gewichte werden persistent gespeichert:
 | **Datei** | `brain.json` (Geräte-Root) |
 | **Format** | JSON mit 6-stelliger Dezimalgenauigkeit |
 | **Speicherung** | Automatisch bei Ridge-Freigabe |
-| **Laden** | Automatisch beim Boot (wenn vorhanden) |
-| **Invalidierung** | Bei Log-Änderung, Datums-Rücksprung oder Reset |
+| **Laden** | Beim nächsten Lern-/Status-Aufruf, wenn Gewichte benötigt werden |
+| **Invalidierung** | Durch expliziten Brain-Reset oder neues freigegebenes Training |
 
 **Beispiel brain.json:**
 ```json
@@ -321,7 +321,7 @@ Die Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen ab de
 - Freigabebedingungen (falls noch nicht erfüllt)
 - Speicherverbrauch
 
-**Seite 4: Vorhersage**
+**beanAI-Seite 3: Vorhersage**
 - Morgige Vorhersage (Getränke)
 - Modellstatus
 - Vergleich Base vs. Ridge (MAE + Testtage)
@@ -372,8 +372,9 @@ Die `brain.json` Datei speichert trainierte Machine-Learning-Gewichte persistent
 
 **Automatisches Verhalten:**
 - **Speichern**: Wenn Ridge-Modell freigegeben wird (alle 5 Bedingungen erfüllt)
-- **Laden**: Automatisch beim Boot, wenn vorhanden
-- **Invalidieren**: Bei Log-Änderung, Datums-Rücksprung oder manueller Reset
+- **Laden**: Beim nächsten beanAI-/Prognose-Aufruf, wenn vorhanden
+- **Aktualisieren**: Erfolgreiches neues Training überschreibt gespeicherte Gewichte
+- **Brain löschen**: Nur manuell oder über einen späteren Reset-Mechanismus
 
 Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen sofort.
 

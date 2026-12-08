@@ -1,6 +1,6 @@
-# beanAI Brain System - Technische Dokumentation
+# beanAI - Technische Dokumentation
 
-> **Local Learning Neural Network für Kaffeeverbrauch**  
+> **Lokales Lernsystem für Kaffeeverbrauch**
 > Ridge-Regression + Persistent Storage auf Badger2040
 
 ---
@@ -9,11 +9,13 @@
 
 1. [Überblick](#überblick)
 2. [Ridge-Regression Modell](#ridge-regression-modell)
-3. [Freigabebedingungen](#freigabebedingungen)
-4. [Brain Persistence](#brain-persistence)
-5. [Status-Logik](#status-logik)
-6. [Debug-Output](#debug-output)
-7. [Praktische Beispiele](#praktische-beispiele)
+3. [Wie oft wird trainiert?](#wie-oft-wird-trainiert)
+4. [Wann läuft beanAI?](#wann-läuft-beanai)
+5. [Freigabebedingungen](#freigabebedingungen)
+6. [Brain Persistence](#brain-persistence)
+7. [Status-Logik](#status-logik)
+8. [Debug-Output](#debug-output)
+9. [Praktische Beispiele](#praktische-beispiele)
 
 ---
 
@@ -104,8 +106,41 @@ def ridge_solve(values, target_ord):
 ```
 
 **Parameter:**
-- `λ (Lambda)` = 0.1 (Regularisierung zur Vermeidung von Overfitting)
+- `λ (Lambda)` = `1.0` in [`bean_app.py`](bean_app.py) (Regularisierung zur Vermeidung von Overfitting)
 - Mindestens **42 Trainingsbeispiele** erforderlich
+
+---
+
+## Wie oft wird trainiert?
+
+Es gibt keinen festen Lern-Timer oder Hintergrundprozess. `ridge_solve()` läuft synchron, wenn `get_learning_status()` aufgerufen wird.
+
+Beim ersten Aufruf werden zwei Ridge-Rechenschritte geprüft:
+
+1. **Testtraining:** `ridge_solve(values, test_start - 2)` erstellt Gewichte für einen Backtest der letzten 28 Tage.
+2. **Volltraining:** Nur wenn die Freigabebedingungen erfüllt sind, wird `ridge_solve(values, target_ord - 1)` erneut mit allen verfügbaren Daten bis gestern ausgeführt.
+
+Dadurch kann beanAI bei jedem Neuzeichnen einer betroffenen Ansicht rechnen:
+
+- Beim Öffnen der beanAI-Seite
+- Beim Zeichnen der Statistik-/Packungsansicht
+- Nach Eingriffen, die eine Ansicht neu aufbauen
+
+Sind die Freigabebedingungen erfüllt, werden neue Gewichte sofort in `brain.json` gespeichert. Beim nächsten Aufruf werden sie dadurch erneut trainiert und überschrieben, sobald die Bedingungen weiterhin erfüllt sind. Es gibt keinen täglichen eigenen Trainingszeitpunkt und keinen inkrementellen Gewichtsupdate-Schritt.
+
+Die Basis-Vorhersage hat keinen separaten Trainingslauf. Sie wird bei Bedarf aus den vorhandenen Wochentagwerten berechnet.
+
+## Wann läuft beanAI?
+
+„Läuft“ bedeutet hier nicht dauerhaft im Hintergrund:
+
+- Die Geräte-Initialisierung lädt vorhandene Gewichte nur indirekt, sobald `get_learning_status()` wieder aufgerufen wird.
+- Ohne mindestens 42 gültige Trainingsbeispiele zeigt die Oberfläche die Basis-Vorhersage oder „Zu wenig Daten“.
+- Sind Daten und Backtest gültig, aber Ridge mindestens $10\%$ schlechter als oder nicht besser als die Basis, bleibt das Modell gesperrt.
+- Sind alle fünf Freigabebedingungen erfüllt, wird `method = "Modell"`, die Gewichte werden gespeichert und morgige Werte werden mit Ridge berechnet.
+- Sind bereits Gewichte gespeichert, aber die aktuellen Bedingungen gerade nicht erfüllt, werden die alten Gewichte geladen und für eine Ridge-Vorhersage verwendet. Die Logik kennzeichnet das Modell dann aber weiterhin als verfügbares Modell.
+
+Aktiv heißt bei beanAI also: gespeicherte Gewichte oder ein erfolgreich freigegebenes, lokales Modell stehen für eine Prognose zur Verfügung. Das Gerät lernt nicht kontinuierlich im Sekundentakt.
 
 ---
 
@@ -273,7 +308,7 @@ def save_brain_weights(weights, training_count, timestamp):
 ```python
 def load_brain_weights():
     """
-    Automatisch aufgerufen beim Boot
+    Wird aufgerufen, wenn beanAI den Modellstatus oder eine Vorhersage neu berechnet
     
     Wenn brain.json vorhanden:
       - Lade Gewichte
@@ -300,18 +335,14 @@ def load_brain_weights():
     return None, None, None
 ```
 
-### Invalidierung
+### Aktualisierung
 
-Brain wird **gelöscht** (invalidiert) wenn:
+Neue Daten lösen kein eigenes Training aus. Beim nächsten beanAI-/Prognose-Aufruf werden die aktuellen Daten neu ausgewertet:
 
-1. **Log-Datei geändert** (neue Einträge hinzugefügt)
-2. **Datums-Rücksprung** (Gerätedatum ging zurück)
-3. **Manuelle Reset** (Benutzer löscht brain.json)
-
-Nach Invalidierung:
-- Ridge trainiert mit aktuellen Daten neu
-- Neue Gewichte werden gespeichert
-- Nicht-destruktiv: Alte brain.json wird überschrieben
+- Ein erfolgreicher neuer Lauf überschreibt `brain.json`.
+- Ein nicht erfolgreicher Lauf kann vorhandene Gewichte weiter verwenden.
+- Es gibt derzeit keine automatische Brain-Invalidierung bei jeder Log- oder Datumsänderung.
+- Benutzer können eine bestehende `brain.json` manuell löschen, um das Modell neu aufzubauen.
 
 ---
 
@@ -336,9 +367,9 @@ def get_learning_status(cache):
     # 3. Berechne Basis-Vorhersage + MAE
     base_mae = calculate_base_mae(values)
     
-    # 4. Split und test Ridge
+    # 4. Teste Ridge auf einem zeitlich sauberen Backtest
     if test_training_count >= 42:
-        # Train/Test Split: 80% training, 20% test
+        # Test training bis vor der 28-Tage-Testphase
         ridge_weights, model_mae = ridge_train_and_test(test_data)
         ridge_common_count = count_overlapping_days()
         
@@ -378,13 +409,15 @@ def get_learning_status(cache):
         method = "Einfache Schätzung"
         unmet_condition = "Modell: " + str(test_training_count) + "/42 Beispiele"
     
-    # 7. Wenn Modell nicht freigegeben, versuche saved weights zu laden
+    # 7. Wenn keine neuen Gewichte freigegeben wurden, gespeicherte Gewichte laden
     if not model_released:
         saved_weights, saved_count, _ = load_brain_weights()
         if saved_weights:
             full_weights = saved_weights
             full_training_count = saved_count
-            # Verwende für Vorhersage, aber method bleibt "Einfache Schätzung"
+            model_available = True
+            prediction = ridge_prediction(full_weights, tomorrow, values, base_prediction)
+            method = "Modell"
     
     return {
         "method": method,
@@ -509,24 +542,34 @@ Vorhersage:
 ### Beispiel 4: Brain über Reboot
 
 ```
-VOR REBOOT:
+VOR NEUSTART:
   - brain.json vorhanden mit 48 Beispielen
   - Ridge-Modell trainiert und freigegeben
-  - Seite 4 zeigt "Modell"
+  - beanAI-Vorhersageseite zeigt "Modell"
 
 NEUSTART:
-  - boot lädt brain.json automatisch
-  - 11 Gewichte geladen
-  - Erste Vorhersage verwendet diese Gewichte
-  - Keine Verzögerung durch Neutraining
-  - Status bleibt "Modell"
+  - Beim nächsten Status-/Vorhersage-Aufruf werden Gewichte geladen
+  - 11 Gewichte stehen für die Vorhersage bereit
+  - Kein sofortiger Neutraining-Lauf beim Boot
+  - Status bleibt "Modell", solange das gespeicherte Modell verwendet wird
 
-LOG-ÄNDERUNG:
-  - Neuer Tag mit Getränken hinzugefügt
-  - brain.json wird invalidiert (gelöscht)
-  - Ridge trainiert neu mit aktuellen Daten
-  - Neue brain.json mit aktualisierten Gewichten gespeichert
+NACH NEUEN GETRÄNKEDATEN:
+  - Neuer Tag oder neue Getränke ändern den Datenbestand
+  - Beim nächsten Aufruf wird Ridge mit aktuellen Daten neu bewertet
+  - Bei erfüllten Bedingungen werden aktualisierte Gewichte gespeichert
 ```
+
+---
+
+## LED als Aktivitätsanzeige
+
+Die LED auf GPIO 25 zeigt ausschließlich synchrone Ridge-Arbeit:
+
+- Leuchtend während `ridge_solve()` für den 28-Tage-Backtest läuft
+- Leuchtend während eines möglichen Volltrainings mit allen Daten läuft
+- Aus bei Start, Wartezeit und normaler Display-Nutzung
+
+Beim normalen Seitenzeichnen ist kein dauernder KI-Hintergrundprozess aktiv. Die LED ist daher kein Modellstatus und kein „Modell aktiv“-Signal. Sie zeigt nur, dass das Gerät gerade eine kurze lokale Berechnung ausführt.
 
 ---
 
@@ -539,9 +582,9 @@ Tag 1-7:   Log sammelt Daten → Zu wenig Daten
 Day 8+:    Ridge kann trainieren → Einfache Schätzung (Basis)
 Day 42+:   Genug Trainingsbeispiele → Prüfe Bedingungen
 Day 50:    Modell besser als Basis → ✓ MODELL FREIGEGEBEN
-           brain.json gespeichert, Seite 4 zeigt "Modell"
+           brain.json gespeichert, beanAI-Vorhersageseite zeigt "Modell"
 Day 51+:   Ridge-Vorhersagen für morgen
-Reboot:    brain.json geladen, Ridge sofort verfügbar
+Neuaufruf: brain.json wird bei Bedarf geladen, Ridge steht wieder zur Verfügung
            Keine Verzögerung, vollständig persistent
 
 ---
@@ -563,9 +606,9 @@ Prüfe 5 Freigabebedingungen
                 ↓
             ridge_prediction(w) → Vorhersage morgen
                 ↓
-            Seite 4 anzeigen
+            beanAI-Vorhersageseite anzeigen
                 ↓
-            Reboot → load_brain_weights() → w
+            Neuer Aufruf → load_brain_weights() → w
                 ↓
             Vorhersage bleibt verfügbar
 ```

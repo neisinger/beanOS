@@ -6,5 +6,5 @@
 <rect x="5" y="26" width="286" height="30" fill="black"/>
 <rect x="7" y="28" width="282" height="26" fill="white"/>
 <text x="12" y="46" font-family="monospace" font-size="14" fill="black" text-anchor="start">Bohnen</text><rect x="15" y="58" width="266" height="1" fill="black"/>
-<text x="12" y="76" font-family="monospace" font-size="14" fill="black" text-anchor="start">Statistiken anzeigen</text><rect x="15" y="88" width="266" height="1" fill="black"/>
-<text x="12" y="106" font-family="monospace" font-size="14" fill="black" text-anchor="start">Tagesstatistiken zurücksetzen</text></svg>
+<text x="12" y="76" font-family="monospace" font-size="14" fill="black" text-anchor="start">Statistik-Matrix</text><rect x="15" y="88" width="266" height="1" fill="black"/>
+<text x="12" y="106" font-family="monospace" font-size="14" fill="black" text-anchor="start">beanAI Konsole</text></svg>

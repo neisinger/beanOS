@@ -22,7 +22,7 @@
   - Removed misleading "Training läuft" label (no async training)
 
 - **Model Status Display** 
-  - Page 4 now shows detailed condition: "Modell: 23/42 Beispiele"
+  - The beanAI prediction page shows detailed conditions: "Modell: 23/42 Beispiele"
   - Or: "Modell nicht besser als Basis" when conditions fail
   - Character fixes: Replaced unsupported "Ø" with "MAE"
 
@@ -54,6 +54,10 @@
   - Only with data available at that time (no future packs/model)
   - Status: "Lokal kalibriert" only with ≥3 packs AND ≥10% MAE improvement
   - Displays: MAE in days + comparison period
+
+### LED Activity Signal (New)
+- GPIO 25 turns on only during synchronous Ridge calculations
+- The LED remains off during startup, waiting, and normal display operation
 
 ### Brain Persistence (New)
 - **File**: `brain.json` stored in device root
@@ -133,7 +137,7 @@
 3. **Collect drink data**: Log ≥42 entries over multiple days
 4. **Watch for model release**:
    - DEBUG: "Brain weights saved: 42+ examples"
-   - Page 4: "Modell" appears instead of "Einfache Schätzung"
+   - beanAI prediction page: "Modell" appears instead of "Einfache Schätzung"
    - brain.json created in device root
 5. **Test persistence**: Reboot device, verify "Modell" still shown
 6. **Collect metrics**: Heap and timing on real hardware
