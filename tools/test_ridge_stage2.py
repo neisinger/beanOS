@@ -86,7 +86,19 @@ def test_changed_training_changes_weights():
     assert weights_a != weights_b
 
 
+def ridge_model_is_better(base_mae, model_mae):
+    return base_mae is not None and base_mae > 0 and model_mae is not None and model_mae < base_mae
+
+
+def test_model_release_requires_only_strict_mae_improvement():
+    assert ridge_model_is_better(2.0, 1.9)
+    assert not ridge_model_is_better(2.0, 2.0)
+    assert not ridge_model_is_better(2.0, 2.1)
+    assert not ridge_model_is_better(0.0, 0.0)
+
+
 if __name__ == "__main__":
     test_feature_count_and_cholesky()
     test_changed_training_changes_weights()
+    test_model_release_requires_only_strict_mae_improvement()
     print("Stage 2 ridge tests passed")

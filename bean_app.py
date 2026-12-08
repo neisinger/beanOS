@@ -458,14 +458,24 @@ def draw_bitmap_from_array(x, y, bitmap_data, width, height):
     byte_width = (width + 7) // 8
     display.set_pen(0)
     for row in range(height):
+        run_start = None
         for col in range(width):
             byte_idx = row * byte_width + (col // 8)
             if byte_idx >= len(bitmap_data):
+                if run_start is not None:
+                    display.rectangle(x + run_start, y + row, col - run_start, 1)
+                    run_start = None
                 continue
             byte = bitmap_data[byte_idx]
             bit_idx = 7 - (col % 8)
             if (byte >> bit_idx) & 1:
-                display.rectangle(x + col, y + row, 1, 1)
+                if run_start is None:
+                    run_start = col
+            elif run_start is not None:
+                display.rectangle(x + run_start, y + row, col - run_start, 1)
+                run_start = None
+        if run_start is not None:
+            display.rectangle(x + run_start, y + row, width - run_start, 1)
 
 
 def draw_bitmap_from_file(x, y, file_path, width, height):
@@ -478,11 +488,18 @@ def draw_bitmap_from_file(x, y, file_path, width, height):
                 row_bytes = bitmap_file.read(byte_width)
                 if len(row_bytes) < byte_width:
                     return False
+                run_start = None
                 for col in range(width):
                     byte = row_bytes[col // 8]
                     bit_idx = 7 - (col % 8)
                     if (byte >> bit_idx) & 1:
-                        display.rectangle(x + col, y + row, 1, 1)
+                        if run_start is None:
+                            run_start = col
+                    elif run_start is not None:
+                        display.rectangle(x + run_start, y + row, col - run_start, 1)
+                        run_start = None
+                if run_start is not None:
+                    display.rectangle(x + run_start, y + row, width - run_start, 1)
         return True
     except MemoryError:
         return False
@@ -646,7 +663,7 @@ achievement_selected = 0                   # Currently selected achievement
 # Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen
 statistics_page = 0
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
-beanai_page = 0  # 0 Status, 1 Vorhersage, 2 Datenbasis
+beanai_page = 0  # 0 Status, 1 Vorhersage, 2 Datenbasis, 3 Modellvergleich
 statistics_refresh_count = 0
 statistics_cache_key = None
 statistics_cache = None
@@ -1931,7 +1948,6 @@ def base_drink_prediction(target_ord, values):
 RIDGE_FEATURE_COUNT = 13
 RIDGE_LAMBDA = 1.0
 RIDGE_HISTORY_DAYS = 365
-RIDGE_SEASONAL_MIN_TRACKING_DAYS = 365
 
 
 def drink_features(target_ord, values):
@@ -2052,6 +2068,15 @@ def ridge_prediction(weights, target_ord, values, base_prediction):
     return int(result)
 
 
+def ridge_model_is_better(base_mae, model_mae):
+    return (
+        base_mae is not None
+        and base_mae > 0
+        and model_mae is not None
+        and model_mae < base_mae
+    )
+
+
 def save_brain_weights(weights, training_count, timestamp):
     """
     Save trained Ridge weights to brain.json for persistence across reboots.
@@ -2164,46 +2189,46 @@ def get_learning_status(cache):
     full_training_count = 0
     model_released = False
     model_available = False
-    if tracking_days >= RIDGE_SEASONAL_MIN_TRACKING_DAYS and test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
-        if model_mae <= base_mae * 0.90:
-            full_weights, full_training_count = ridge_solve(values, target_ord - 1)
-            if full_weights is not None and full_training_count >= 42:
-                model_released = True
-                model_available = True
-                # Save newly released weights to brain file
-                save_brain_weights(full_weights, full_training_count, target_ord)
+    model_is_better = ridge_model_is_better(base_mae, model_mae)
+    if test_training_count >= 42 and ridge_common_count >= 14 and model_is_better:
+        full_weights, full_training_count = ridge_solve(values, target_ord - 1)
+        if full_weights is not None and full_training_count >= 42:
+            model_released = True
+            model_available = True
+            # Save newly released weights to brain file
+            save_brain_weights(full_weights, full_training_count, target_ord)
     
-    # If model not released now, try to use previously saved weights
+    # If model not released now, use saved weights only while backtests still prove they are better
     if not model_released:
         saved_weights, saved_count, saved_timestamp = load_brain_weights()
-        if saved_weights is not None:
+        if saved_weights is not None and test_training_count >= 42 and ridge_common_count >= 14 and model_is_better:
             # Use saved weights for prediction
             full_weights = saved_weights
             full_training_count = saved_count
             model_available = True
 
     # Determine status and method
+    base_prediction = base_drink_prediction(target_ord + 1, values)
+    model_prediction = ridge_prediction(test_weights, target_ord + 1, values, base_prediction) if test_weights is not None else None
     prediction = None
     method = None
     unmet_condition = None
     
     if model_available:
-        base_for_tomorrow = base_drink_prediction(target_ord + 1, values)
-        prediction = ridge_prediction(full_weights, target_ord + 1, values, base_for_tomorrow)
+        prediction = ridge_prediction(full_weights, target_ord + 1, values, base_prediction)
         if prediction is None:
-            prediction = base_for_tomorrow
+            prediction = base_prediction
+        model_prediction = prediction
         method = "Modell"
     else:
         # Model not released, check why
-        prediction = base_drink_prediction(target_ord + 1, values)
+        prediction = base_prediction
         if prediction is None:
             method = "Zu wenig Daten"
         else:
             method = "Einfache Schätzung"
             # Determine which condition failed for model release
-            if tracking_days < RIDGE_SEASONAL_MIN_TRACKING_DAYS:
-                unmet_condition = "seasonal_tracking_days < 365"
-            elif test_training_count < 42:
+            if test_training_count < 42:
                 unmet_condition = "test_training_count < 42"
             elif ridge_common_count < 14:
                 unmet_condition = "ridge_common_count < 14"
@@ -2211,8 +2236,8 @@ def get_learning_status(cache):
                 unmet_condition = "base_mae invalid"
             elif model_mae is None:
                 unmet_condition = "model_mae invalid"
-            elif model_mae > base_mae * 0.90:
-                unmet_condition = "model_mae not sufficiently better"
+            elif model_mae >= base_mae:
+                unmet_condition = "model_mae not better"
             elif full_training_count < 42:
                 unmet_condition = "full_training_count < 42"
     
@@ -2273,12 +2298,10 @@ def get_learning_status(cache):
         model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
     elif test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
         # Model almost released, show why not
-        if model_mae > base_mae * 0.90:
+        if model_mae >= base_mae:
             model_status = "Modell nicht besser als Basis"
         elif full_training_count < 42:
             model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
-    elif tracking_days < RIDGE_SEASONAL_MIN_TRACKING_DAYS:
-        model_status = "Modell: " + str(tracking_days) + "/365 Saison-Tage"
     elif test_training_count < 42:
         model_status = "Modell: " + str(test_training_count) + "/" + str(42) + " Beispiele"
     elif ridge_common_count < 14:
@@ -2288,7 +2311,7 @@ def get_learning_status(cache):
     elif model_mae is None:
         model_status = "Modell: Modell-MAE ungültig"
 
-    return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status
+    return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction
 
 
 def get_learning_status_legacy(cache):
@@ -2856,7 +2879,8 @@ def draw_statistics_view():
 
 def draw_beanai_view():
     cache = build_statistics_cache()
-    score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status = get_learning_status(cache)
+    learning = get_learning_status(cache)
+    score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction = learning
     day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
     display.set_pen(15)
@@ -2921,7 +2945,7 @@ def draw_beanai_view():
             display.text("Engine: " + method, 8, 94, scale=1)
             display.text("T:" + str(backtest_count) + " Vergleiche", 8, 106, scale=1)
 
-    else:
+    elif beanai_page == 2:
         values = load_drink_history(cache)
         used_days = len(values)
         weekday_days = [False] * 7
@@ -2953,6 +2977,94 @@ def draw_beanai_view():
             elif compact_status.startswith("Modell:"):
                 compact_status = compact_status.replace("Modell:", "M:", 1)
             display.text(compact_status, right_x, 102, scale=1)
+
+    else:
+        values = load_drink_history(cache)
+        tracked_days = len(values)
+        tomorrow_ord = cache["today_ordinal"] + 1
+        tomorrow_date = ordinal_to_date(tomorrow_ord)
+        tomorrow_parts = tomorrow_date.split("-")
+        tomorrow_short = tomorrow_parts[2] + "." + tomorrow_parts[1] + "." + tomorrow_parts[0]
+        tomorrow_weekday = day_names[target_weekday]
+
+        display.text("FORECAST // T+1", 8, 26, scale=2)
+        display.text(tomorrow_weekday + " " + tomorrow_short + "  n=" + str(tracked_days) + " BT=" + str(backtest_count), 8, 48, scale=1)
+
+        model_active = method == "Modell"
+        model_wins = (
+            model_mae is not None
+            and base_mae is not None
+            and model_mae < base_mae
+        )
+        card_y = 58
+        card_h = 48
+
+        display.set_pen(0)
+        display.rectangle(8, card_y, 132, card_h)
+        display.rectangle(156, card_y, 132, card_h)
+
+        if model_wins:
+            display.set_pen(0)
+            display.rectangle(8, card_y, 132, card_h)
+            display.set_pen(15)
+            display.text("MODELL  " + ("AKTIV" if model_active else "SCHATTEN"), 14, card_y + 5, scale=1)
+            if model_prediction is not None:
+                value_text = str(model_prediction)
+                value_width = display.measure_text(value_text, 3)
+                display.text(value_text, 14 + ((120 - value_width) // 2), card_y + 19, scale=3)
+            else:
+                display.text("--", 58, card_y + 19, scale=3)
+            mae_text = "MAE " + (str(round_one(model_mae)).replace('.', ',') if model_mae is not None else "n/a")
+            display.text(mae_text, 14, card_y + 38, scale=1)
+
+            display.set_pen(15)
+            display.rectangle(156, card_y, 132, card_h)
+            display.set_pen(0)
+            display.text("SCHÄTZUNG", 162, card_y + 5, scale=1)
+            if base_prediction is not None:
+                value_text = str(base_prediction)
+                value_width = display.measure_text(value_text, 3)
+                display.text(value_text, 162 + ((120 - value_width) // 2), card_y + 19, scale=3)
+            else:
+                display.text("--", 206, card_y + 19, scale=3)
+            mae_text = "MAE " + (str(round_one(base_mae)).replace('.', ',') if base_mae is not None else "n/a")
+            display.text(mae_text, 162, card_y + 38, scale=1)
+        else:
+            display.set_pen(15)
+            display.rectangle(8, card_y, 132, card_h)
+            display.set_pen(0)
+            display.text("MODELL", 14, card_y + 5, scale=1)
+            if model_prediction is not None:
+                value_text = str(model_prediction)
+                value_width = display.measure_text(value_text, 3)
+                display.text(value_text, 14 + ((120 - value_width) // 2), card_y + 19, scale=3)
+            else:
+                display.text("--", 58, card_y + 19, scale=3)
+            mae_text = "MAE " + (str(round_one(model_mae)).replace('.', ',') if model_mae is not None else "n/a")
+            display.text(mae_text, 14, card_y + 38, scale=1)
+
+            if not model_active:
+                display.set_pen(0)
+                display.rectangle(156, card_y, 132, card_h)
+                display.set_pen(15)
+            else:
+                display.set_pen(15)
+                display.rectangle(156, card_y, 132, card_h)
+                display.set_pen(0)
+            display.text("SCHÄTZUNG  " + ("AKTIV" if not model_active else ""), 162, card_y + 5, scale=1)
+            if base_prediction is not None:
+                value_text = str(base_prediction)
+                value_width = display.measure_text(value_text, 3)
+                display.text(value_text, 162 + ((120 - value_width) // 2), card_y + 19, scale=3)
+            else:
+                display.text("--", 206, card_y + 19, scale=3)
+            mae_text = "MAE " + (str(round_one(base_mae)).replace('.', ',') if base_mae is not None else "n/a")
+            display.text(mae_text, 162, card_y + 38, scale=1)
+
+        pipeline_text = "Pipeline: " + method
+        if not model_active:
+            pipeline_text += " (Schatten)"
+        display.text(pipeline_text, 8, 108, scale=1)
 
     display.set_pen(15)
     display.rectangle(0, 118, WIDTH, 10)
@@ -3923,7 +4035,7 @@ def load_counters_from_log(log_file):
         debug(f"DEBUG: Failed to load today's counters: {e}")
 
 def button_pressed(pin):
-    global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_beanai_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, beanai_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time, statistics_window, statistics_refresh_count, statistics_cache_key, statistics_cache
+    global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_beanai_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, beanai_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time, bean_pack_count, statistics_window, statistics_refresh_count, statistics_cache_key, statistics_cache
 
     last_interaction_time = time.time()  # Update last interaction time on button press
     mark_ui_dirty()
@@ -4019,11 +4131,11 @@ def button_pressed(pin):
             anti_ghosting_full_refresh()
             return
         if display.pressed(BUTTON_UP):
-            beanai_page = (beanai_page - 1) % 3
+            beanai_page = (beanai_page - 1) % 4
             update_display(True)
             return
         if display.pressed(BUTTON_DOWN):
-            beanai_page = (beanai_page + 1) % 3
+            beanai_page = (beanai_page + 1) % 4
             update_display(True)
             return
         update_display(False)
@@ -4233,6 +4345,10 @@ def button_pressed(pin):
             if current_menu_option == 0:
                 bean_pack_menu_active = True
                 menu_active = False  # Schließe Hauptmenü
+                try:
+                    bean_pack_count = calculate_bean_pack_count()
+                except MemoryError:
+                    gc.collect()
             elif current_menu_option == 1:
                 view_statistics_active = True
                 menu_active = False  # Schließe Hauptmenü
@@ -4303,11 +4419,9 @@ battery_reminder_count = int(count_values[2]) if len(count_values) > 2 else 0
 button_press_count, temp_date, refresh_count = 0, current_date, 0
 
 gc.collect()
-try:
-    load_counters_from_log(log_file)
-except MemoryError:
-    gc.collect()
-    print("MemoryError in: load_counters")
+# Die Tageszahlen werden bereits schnell aus current_counts.txt geladen.
+# Das vollständige Logfile wird nur bei Nachladewünschen in nap()/Reset
+# oder anderen Dateioperationen neu ausgewertet.
 gc.collect()
 
 # Test function for ridge training with synthetic data
@@ -4427,11 +4541,11 @@ def test_ridge_training_with_synthetic_data():
               " model_mae=" + (str(round(model_mae, 2)) if model_mae else "None"))
         
         if test_training_count >= 42 and ridge_common_count >= 14 and base_mae and base_mae > 0 and model_mae:
-            if model_mae <= base_mae * 0.90:
+            if ridge_model_is_better(base_mae, model_mae):
                 debug("TEST: Model would be released (MAE improved)")
             else:
-                debug("TEST: Model not better enough (MAE " + str(round(model_mae, 2)) + 
-                      " > " + str(round(base_mae * 0.90, 2)) + ")")
+                debug("TEST: Model not better (MAE " + str(round(model_mae, 2)) +
+                      " >= " + str(round(base_mae, 2)) + ")")
         
         debug("TEST PASSED: Ridge training self-test successful")
         return True
@@ -4563,21 +4677,13 @@ if DEBUG:
     except Exception:
         pass
 
-# Lade Bean Pack Counter
-try:
-    bean_pack_count = calculate_bean_pack_count()
-except MemoryError:
-    gc.collect()
-    bean_pack_count = 0
-    print("MemoryError in: bean_pack_count")
-debug(f"Bean pack count initialized: {bean_pack_count}")
-
+# Bean-Pack-Zähler wird erst beim Öffnen des Bohnenmenüs geladen.
 debug("Counters initialized")
 
 led.value(0)
 gc.collect()
 try:
-    update_display(True)
+    update_display(False)
 except MemoryError:
     gc.collect()
     print("MemoryError in: startup_screen")
