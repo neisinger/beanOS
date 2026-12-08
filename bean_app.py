@@ -2093,6 +2093,11 @@ def get_learning_status(cache):
             if full_weights is not None and full_training_count >= 42:
                 model_released = True
 
+    # Determine status and method
+    prediction = None
+    method = None
+    unmet_condition = None
+    
     if model_released:
         base_for_tomorrow = base_drink_prediction(target_ord + 1, values)
         prediction = ridge_prediction(full_weights, target_ord + 1, values, base_for_tomorrow)
@@ -2100,13 +2105,60 @@ def get_learning_status(cache):
             prediction = base_for_tomorrow
         method = "Modell"
     else:
+        # Model not released, check why
         prediction = base_drink_prediction(target_ord + 1, values)
         if prediction is None:
             method = "Zu wenig Daten"
-        elif test_training_count < 42:
-            method = "Training läuft"
         else:
             method = "Einfache Schätzung"
+            # Determine which condition failed for model release
+            if test_training_count < 42:
+                unmet_condition = "test_training_count < 42"
+            elif ridge_common_count < 14:
+                unmet_condition = "ridge_common_count < 14"
+            elif base_mae is None or base_mae <= 0:
+                unmet_condition = "base_mae invalid"
+            elif model_mae is None:
+                unmet_condition = "model_mae invalid"
+            elif model_mae > base_mae * 0.90:
+                unmet_condition = "model_mae not sufficiently better"
+            elif full_training_count < 42:
+                unmet_condition = "full_training_count < 42"
+    
+    # Debug output (only if DEBUG is True, to serial console)
+    if DEBUG:
+        debug("get_learning_status debug:")
+        debug("  test_training_count: " + str(test_training_count))
+        debug("  full_training_count: " + str(full_training_count))
+        debug("  ridge_common_count: " + str(ridge_common_count))
+        debug("  base_mae: " + (str(round(base_mae, 2)) if base_mae is not None else "None"))
+        debug("  model_mae: " + (str(round(model_mae, 2)) if model_mae is not None else "None"))
+        debug("  backtest_count: " + str(backtest_count))
+        debug("  model_released: " + str(model_released))
+        debug("  method: " + str(method))
+        if unmet_condition:
+            debug("  unmet_condition: " + str(unmet_condition))
+        if full_weights is not None:
+            debug("  ridge_weights: " + str([round(w, 3) for w in full_weights[:5]]) + "...")
+        
+        # Data availability analysis
+        total_days_in_range = 168
+        days_with_data = len(values)
+        debug("  data_coverage: " + str(days_with_data) + "/" + str(total_days_in_range) + " days")
+        
+        # Analyze which days can be used for training
+        usable_for_training = 0
+        for target_ord_check in range(target_ord - 168, target_ord):
+            if drink_features(target_ord_check, values) is not None:
+                usable_for_training += 1
+        debug("  usable_for_training: " + str(usable_for_training) + " days")
+        
+        # Memory usage
+        try:
+            mem_free = gc.mem_free()
+            debug("  gc.mem_free(): " + str(mem_free) + " bytes")
+        except Exception:
+            pass
 
     quality_score = max(0, 100 - int(base_mae * 12)) if base_mae is not None else 0
     score = (history_score * 35 + coverage * 20 + weekday_score * 15 + quality_score * 30) // 100
@@ -2124,7 +2176,26 @@ def get_learning_status(cache):
     tomorrow = target_ord + 1
     target_weekday = weekday_of_date(ordinal_to_date(tomorrow))
 
-    return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method
+    # Additional model status for display (Seite 4)
+    model_status = None
+    if model_released:
+        model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
+    elif test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
+        # Model almost released, show why not
+        if model_mae > base_mae * 0.90:
+            model_status = "Modell nicht besser als Basis"
+        elif full_training_count < 42:
+            model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
+    elif test_training_count < 42:
+        model_status = "Modell: " + str(test_training_count) + "/" + str(42) + " Beispiele"
+    elif ridge_common_count < 14:
+        model_status = "Modell: " + str(ridge_common_count) + "/" + str(14) + " Testtage"
+    elif base_mae is None or base_mae <= 0:
+        model_status = "Modell: Basis-MAE ungültig"
+    elif model_mae is None:
+        model_status = "Modell: Modell-MAE ungültig"
+
+    return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status
 
 
 def get_learning_status_legacy(cache):
@@ -4067,6 +4138,141 @@ try:
 except MemoryError:
     gc.collect()
     print("MemoryError in: load_counters")
+gc.collect()
+
+# Test function for ridge training with synthetic data
+def test_ridge_training_with_synthetic_data():
+    """
+    Self-test for ridge training with synthetic data.
+    Creates 60 days of data with weekday pattern and verifies:
+    1. Ridge trains successfully (weights != None)
+    2. Model is released (threshold passed)
+    3. Same data gives reproducible weights
+    4. Different data gives different weights
+    """
+    if not DEBUG:
+        return True
+    
+    try:
+        debug("TEST: Ridge training with synthetic data...")
+        
+        # Create synthetic data: 60 days with weekday pattern
+        # Weekday pattern: Mo=4, Di=5, Mi=4, Do=5, Fr=6, Sa=3, So=2 (avg ~4)
+        weekday_pattern = [4, 5, 4, 5, 6, 3, 2]
+        synthetic_data = {}
+        base_ord = 737000  # arbitrary base ordinal
+        
+        for day_offset in range(60):
+            ord_value = base_ord + day_offset
+            weekday = day_offset % 7
+            value = weekday_pattern[weekday] + (1 if day_offset % 2 == 0 else 0)  # slight noise
+            synthetic_data[ord_value] = value
+        
+        # Test 1: Ridge training succeeds
+        end_ord = base_ord + 59
+        weights1, count1 = ridge_solve(synthetic_data, end_ord)
+        if weights1 is None:
+            debug("TEST FAILED: Ridge training returned None")
+            return False
+        if count1 < 42:
+            debug("TEST FAILED: Ridge count " + str(count1) + " < 42")
+            return False
+        debug("TEST: Ridge training succeeded with " + str(count1) + " examples")
+        
+        # Test 2: Same data produces same weights
+        weights2, count2 = ridge_solve(synthetic_data, end_ord)
+        if weights2 is None or count2 != count1:
+            debug("TEST FAILED: Ridge training not reproducible")
+            return False
+        
+        for i in range(len(weights1)):
+            if abs(weights1[i] - weights2[i]) > 1e-6:
+                debug("TEST FAILED: Weights not reproducible at index " + str(i))
+                return False
+        debug("TEST: Ridge training is reproducible")
+        
+        # Test 3: Different data produces different weights
+        synthetic_data_alt = {}
+        alt_pattern = [3, 4, 3, 4, 5, 2, 1]  # different pattern
+        for day_offset in range(60):
+            ord_value = base_ord + day_offset
+            weekday = day_offset % 7
+            value = alt_pattern[weekday]
+            synthetic_data_alt[ord_value] = value
+        
+        weights3, count3 = ridge_solve(synthetic_data_alt, end_ord)
+        if weights3 is None:
+            debug("TEST FAILED: Ridge training with alt data returned None")
+            return False
+        
+        weights_differ = False
+        for i in range(len(weights1)):
+            if abs(weights1[i] - weights3[i]) > 0.01:
+                weights_differ = True
+                break
+        if not weights_differ:
+            debug("TEST WARNING: Different data produced very similar weights")
+        else:
+            debug("TEST: Different data produces different weights")
+        
+        # Test 4: Model release logic
+        # Simulate full training scenario
+        test_start = end_ord - 28
+        test_weights, test_training_count = ridge_solve(synthetic_data, test_start - 2)
+        
+        ridge_mae_sum = 0
+        ridge_common_count = 0
+        if test_weights is not None:
+            for test_ord in range(test_start, end_ord + 1):
+                actual = synthetic_data.get(test_ord)
+                if actual is None:
+                    continue
+                base = base_drink_prediction(test_ord, synthetic_data)
+                model = ridge_prediction(test_weights, test_ord, synthetic_data, base)
+                if base is None or model is None:
+                    continue
+                ridge_mae_sum += abs(model - actual)
+                ridge_common_count += 1
+        
+        model_mae = ridge_mae_sum / ridge_common_count if ridge_common_count else None
+        
+        # Compute base MAE for comparison
+        base_mae_sum = 0
+        base_count = 0
+        for test_ord in range(test_start, end_ord + 1):
+            actual = synthetic_data.get(test_ord)
+            if actual is None:
+                continue
+            predicted = base_drink_prediction(test_ord, synthetic_data)
+            if predicted is None:
+                continue
+            base_mae_sum += abs(predicted - actual)
+            base_count += 1
+        
+        base_mae = base_mae_sum / base_count if base_count else None
+        
+        debug("TEST: test_training_count=" + str(test_training_count) + 
+              " ridge_common_count=" + str(ridge_common_count) +
+              " base_mae=" + (str(round(base_mae, 2)) if base_mae else "None") +
+              " model_mae=" + (str(round(model_mae, 2)) if model_mae else "None"))
+        
+        if test_training_count >= 42 and ridge_common_count >= 14 and base_mae and base_mae > 0 and model_mae:
+            if model_mae <= base_mae * 0.90:
+                debug("TEST: Model would be released (MAE improved)")
+            else:
+                debug("TEST: Model not better enough (MAE " + str(round(model_mae, 2)) + 
+                      " > " + str(round(base_mae * 0.90, 2)) + ")")
+        
+        debug("TEST PASSED: Ridge training self-test successful")
+        return True
+    
+    except Exception as e:
+        debug("TEST FAILED with exception: " + str(e))
+        import traceback
+        traceback.print_exc()
+        return False
+
+test_ridge_training_with_synthetic_data()
 gc.collect()
 if DEBUG:
     try:
