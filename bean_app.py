@@ -2898,29 +2898,28 @@ def draw_beanai_view():
         display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
 
         if prediction is not None:
-            display.text("Engine:", 8, 66, scale=1)
-            display.text(method, 8, 78, scale=2)
+            display.text("Engine: " + method, 8, 66, scale=1)
             if model_status is not None:
-                display.text(model_status, 8, 96, scale=1)
+                display.text(model_status, 8, 78, scale=1)
             if base_mae is not None:
                 base_text = str(round_one(base_mae)).replace('.', ',')
                 if model_mae is not None:
                     model_text = str(round_one(model_mae)).replace('.', ',')
                 else:
                     model_text = "n/a"
-                display.text("MAE B:" + base_text + " M:" + model_text, 8, 108, scale=1)
-                display.text("Vergleichstage: " + str(backtest_count), 8, 112, scale=1)
+                display.text("MAE B:" + base_text + " M:" + model_text, 8, 90, scale=1)
+                display.text("Vergleichstage: " + str(backtest_count), 8, 102, scale=1)
             else:
-                display.text("MAE: keine Daten", 8, 108, scale=1)
+                display.text("MAE: keine Daten", 8, 90, scale=1)
 
             prediction_text = str(prediction) + " Kaffees"
             prediction_width = display.measure_text(prediction_text, 3)
             prediction_x = WIDTH - prediction_width - 8
             display.text(prediction_text, prediction_x, 66, scale=3)
         else:
-            display.text("Noch keine Prognose", 8, 66, scale=2)
+            display.text("Keine Prognose", 8, 66, scale=2)
             display.text("Engine: " + method, 8, 94, scale=1)
-            display.text("T:" + str(backtest_count) + " Vergleichstage", 8, 112, scale=1)
+            display.text("T:" + str(backtest_count) + " Vergleiche", 8, 106, scale=1)
 
     else:
         values = load_drink_history(cache)
@@ -2934,13 +2933,26 @@ def draw_beanai_view():
         ridge_examples = count_ridge_examples(values, cache["today_ordinal"] - 1)
 
         display.text("DATA MATRIX", 8, 26, scale=2)
-        display.text(detail, 8, 42, scale=1)
-        display.text("Kaffeetage: " + str(used_days), 8, 54, scale=1)
-        display.text("Wochentage: " + str(weekday_covered) + "/7", 8, 66, scale=1)
-        display.text("Ridge-Beispiele: " + str(ridge_examples) + "/42", 8, 78, scale=1)
-        display.text("Saison: " + str(min(cache["tracking_days"], 365)) + "/365 Tage", 8, 104, scale=1)
+
+        left_x = 8
+        right_x = 148
+        display.text(detail, left_x, 42, scale=1)
+        display.text("Kaffeetage: " + str(used_days), left_x, 66, scale=1)
+        display.text("Wochentage: " + str(weekday_covered) + "/7", left_x, 90, scale=1)
+
+        display.text("Saison:", right_x, 42, scale=1)
+        display.text(str(min(cache["tracking_days"], 365)) + "/365 Tage", right_x, 66, scale=1)
+        display.text("Ridge:", right_x, 78, scale=1)
+        display.text(str(ridge_examples) + "/42 Beispiele", right_x, 90, scale=1)
         if model_status is not None:
-            display.text(model_status, 8, 112, scale=1)
+            compact_status = model_status
+            if compact_status.startswith("Modell: "):
+                compact_status = "M: " + compact_status[8:].replace(" Beispiele", "")
+            elif compact_status == "Modell nicht besser als Basis":
+                compact_status = "Ridge nicht besser"
+            elif compact_status.startswith("Modell:"):
+                compact_status = compact_status.replace("Modell:", "M:", 1)
+            display.text(compact_status, right_x, 102, scale=1)
 
     display.set_pen(15)
     display.rectangle(0, 118, WIDTH, 10)
@@ -4594,7 +4606,7 @@ while True:
         else:
             last_button_press_time[btn] = 0
 
-    # Während Statistik-, Achievement- und beanAI-Ansichten den Sleep-Timer pausieren.
+    # beanAI und andere aktive Ansichten pausieren den Sleep-Timer.
     if view_statistics_active or view_achievements_active or view_beanai_active:
         last_interaction_time = time.time()
     elif time.time() - last_interaction_time > 15:

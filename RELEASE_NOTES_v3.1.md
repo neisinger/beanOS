@@ -14,6 +14,12 @@
 
 ## What's New in v3.1
 
+### beanAI Layout (Updated)
+- **DATA MATRIX**: 148-pixel two-column layout for data, seasonal progress, and model status
+- **FORECAST**: Compact engine label with the prediction right-aligned
+- **Height**: All beanAI content remains above the 118-pixel footer
+- **Navigation**: beanAI pauses the sleep timer while the console is open
+
 ### Stage 2: Ridge-Regression Learning (Fixed)
 - **Status Logic Corrections**
   - "Modell": Only when Ridge is fully released (all 5 conditions met)
