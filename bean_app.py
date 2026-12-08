@@ -495,6 +495,7 @@ def draw_bitmap_from_file(x, y, file_path, width, height):
 
 # Data file names - these files store persistent application data
 log_file, date_file, count_file = "kaffee_log.csv", "current_date.txt", "current_counts.txt"
+brain_file = "brain.json"  # Stores trained Ridge regression weights
 
 # =============================================================================
 # MAINTENANCE CONFIGURATION
@@ -2035,6 +2036,64 @@ def ridge_prediction(weights, target_ord, values, base_prediction):
     return int(result)
 
 
+def save_brain_weights(weights, training_count, timestamp):
+    """
+    Save trained Ridge weights to brain.json for persistence across reboots.
+    
+    Args:
+        weights: List of float weights from ridge_solve
+        training_count: Number of training examples
+        timestamp: When weights were trained (ordinal or date)
+    """
+    if weights is None:
+        return False
+    
+    try:
+        brain_data = {
+            "weights": [round(w, 6) for w in weights],
+            "training_count": training_count,
+            "timestamp": str(timestamp),
+            "feature_count": RIDGE_FEATURE_COUNT
+        }
+        content = json.dumps(brain_data)
+        safe_write_file(brain_file, content)
+        debug("Brain weights saved: " + str(training_count) + " examples")
+        return True
+    except Exception as e:
+        debug("ERROR saving brain weights: " + str(e))
+        return False
+
+
+def load_brain_weights():
+    """
+    Load previously trained Ridge weights from brain.json.
+    
+    Returns:
+        (weights_list, training_count, timestamp) or (None, None, None) if not available
+    """
+    if not file_exists(brain_file):
+        return None, None, None
+    
+    try:
+        with open(brain_file, "r") as f:
+            brain_data = json.load(f)
+        
+        weights = brain_data.get("weights")
+        training_count = brain_data.get("training_count")
+        timestamp = brain_data.get("timestamp")
+        
+        if weights is None or len(weights) != RIDGE_FEATURE_COUNT:
+            debug("Brain file corrupt or incompatible")
+            return None, None, None
+        
+        debug("Brain weights loaded: " + str(training_count) + " examples from " + str(timestamp))
+        return weights, training_count, timestamp
+    
+    except Exception as e:
+        debug("ERROR loading brain weights: " + str(e))
+        return None, None, None
+
+
 def get_learning_status(cache):
     tracking_days = cache["tracking_days"]
     target_ord = cache["today_ordinal"]
@@ -2092,6 +2151,17 @@ def get_learning_status(cache):
             full_weights, full_training_count = ridge_solve(values, target_ord - 1)
             if full_weights is not None and full_training_count >= 42:
                 model_released = True
+                # Save newly released weights to brain file
+                save_brain_weights(full_weights, full_training_count, target_ord)
+    
+    # If model not released now, try to use previously saved weights
+    if not model_released:
+        saved_weights, saved_count, saved_timestamp = load_brain_weights()
+        if saved_weights is not None:
+            # Use saved weights for prediction
+            full_weights = saved_weights
+            full_training_count = saved_count
+            # model_released stays False but we can use the weights
 
     # Determine status and method
     prediction = None
