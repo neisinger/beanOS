@@ -543,6 +543,7 @@ version = "3.1.1"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
+SLEEP_TIMEOUT_SECONDS = 20
 
 def debug(msg):
     if DEBUG:
@@ -4695,7 +4696,7 @@ debug("Counters initialized")
 led.value(0)
 gc.collect()
 try:
-    update_display(False)
+    update_display(True)
 except MemoryError:
     gc.collect()
     print("MemoryError in: startup_screen")
@@ -4727,7 +4728,7 @@ while True:
     # beanAI und andere aktive Ansichten pausieren den Sleep-Timer.
     if view_statistics_active or view_achievements_active or view_beanai_active:
         last_interaction_time = time.time()
-    elif time.time() - last_interaction_time > 15:
+    elif time.time() - last_interaction_time > SLEEP_TIMEOUT_SECONDS:
         # Nicht in den Schlafmodus gehen, wenn eine Wartungswarnung angezeigt wird
         maintenance_warnings = check_maintenance_warnings()
         if not (maintenance_warnings and not maintenance_warning_hidden):
