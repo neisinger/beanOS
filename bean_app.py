@@ -663,7 +663,7 @@ achievement_selected = 0                   # Currently selected achievement
 # Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen
 statistics_page = 0
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
-beanai_page = 0  # 0 Status, 1 Vorhersage, 2 Datenbasis, 3 Modellvergleich
+beanai_page = 0  # 0 Status, 1 Modellvergleich, 2 Vorhersage, 3 Datenbasis
 statistics_refresh_count = 0
 statistics_cache_key = None
 statistics_cache = None
@@ -2882,6 +2882,11 @@ def draw_beanai_view():
     learning = get_learning_status(cache)
     score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction = learning
     day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+    page_order = (0, 3, 1, 2)
+    if 0 <= beanai_page < len(page_order):
+        render_page = page_order[beanai_page]
+    else:
+        render_page = 0
 
     display.set_pen(15)
     display.clear()
@@ -2900,7 +2905,7 @@ def draw_beanai_view():
     display.rectangle(0, 21, WIDTH, HEIGHT - 22)
     display.set_pen(0)
 
-    if beanai_page == 0:
+    if render_page == 0:
         level = min(5, 1 + score // 20)
         display.text("STATUS // SIGNAL", 8, 26, scale=2)
         display.text("Profil: " + label, 8, 48, scale=1)
@@ -2916,7 +2921,7 @@ def draw_beanai_view():
             display.rectangle(9, 107, fill_width, 8)
         display.text(str(score) + "% Signalstaerke", 8, 118, scale=1)
 
-    elif beanai_page == 1:
+    elif render_page == 1:
         tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
         display.text("FORECAST // T+1", 8, 26, scale=2)
         display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
@@ -2945,7 +2950,7 @@ def draw_beanai_view():
             display.text("Engine: " + method, 8, 94, scale=1)
             display.text("T:" + str(backtest_count) + " Vergleiche", 8, 106, scale=1)
 
-    elif beanai_page == 2:
+    elif render_page == 2:
         values = load_drink_history(cache)
         used_days = len(values)
         weekday_days = [False] * 7
@@ -2983,8 +2988,7 @@ def draw_beanai_view():
         tracked_days = len(values)
         tomorrow_ord = cache["today_ordinal"] + 1
         tomorrow_date = ordinal_to_date(tomorrow_ord)
-        tomorrow_parts = tomorrow_date.split("-")
-        tomorrow_short = tomorrow_parts[2] + "." + tomorrow_parts[1] + "." + tomorrow_parts[0]
+        tomorrow_short = tomorrow_date
         tomorrow_weekday = day_names[target_weekday]
 
         display.text("FORECAST // T+1", 8, 26, scale=2)
