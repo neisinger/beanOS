@@ -2285,9 +2285,14 @@ def get_learning_status_legacy(cache):
 
 
 def scan_last_pack_start(today_ord):
-    last_ord = None
-    last_size = None
-    last_date = None
+    """
+    Find the most recent NEUE_PACKUNG entry up to today.
+    If multiple entries exist on the same day, use the last one.
+    
+    Returns:
+        (ord_value, size, date_string) or (None, None, None)
+    """
+    entries = []
     if not file_exists(log_file):
         return None, None, None
 
@@ -2306,13 +2311,17 @@ def scan_last_pack_start(today_ord):
                     continue
                 if size <= 0:
                     continue
-                last_ord = ord_value
-                last_size = size
-                last_date = parts[0]
+                entries.append((ord_value, size, parts[0]))
     except Exception as e:
         debug("DEBUG: Pack start scan error: " + str(e))
 
-    return last_ord, last_size, last_date
+    if not entries:
+        return None, None, None
+    
+    # Find the last entry by ord_value (most recent), or if same date, use the last one in file order
+    max_ord = max(entries, key=lambda x: x[0])[0]
+    matching = [e for e in entries if e[0] == max_ord]
+    return matching[-1]  # Last matching entry
 
 
 def scan_recent_pack_starts(today_ord, limit=6):
@@ -2408,6 +2417,10 @@ def learn_pack_calibration(today_ord):
     if not factors:
         return 1.0, False, []
 
+    # Need at least 3 different pack calibrations
+    if len(factors) < 3:
+        return 1.0, False, factors
+
     factors = factors[-5:]
     ordered = sorted(factors)
     count = len(ordered)
@@ -2417,7 +2430,10 @@ def learn_pack_calibration(today_ord):
     else:
         median_factor = (ordered[middle - 1] + ordered[middle]) / 2.0
 
-    return median_factor, True, factors
+    # Mark as calibrated only if we have enough samples
+    is_calibrated = len(factors) >= 3
+
+    return median_factor, is_calibrated, factors
 
 
 def mix_for_current_pack(cache, start_ord, today_ord, espresso_count, cappuccino_count, drink_counts):
@@ -2474,7 +2490,7 @@ def simulate_pack(cache, espresso_count, cappuccino_count, drink_counts):
         mix_weighted, mix_drinks = mix_for_last_28_days(today_ord, espresso_count, cappuccino_count, drink_counts)
 
     prediction_result = get_learning_status(cache)
-    tomorrow_prediction = prediction_result[3]
+    tomorrow_prediction = prediction_result[3]  # Index 3: prediction
 
     values = load_drink_history(cache)
     remaining_at_end = remaining
@@ -2508,6 +2524,9 @@ def simulate_pack(cache, espresso_count, cappuccino_count, drink_counts):
             break
 
     rest_days = empty_ord - today_ord if empty_ord is not None else None
+    
+    # Mark forecast as rough if started today
+    is_rough_forecast = (start_ord == today_ord)
 
     return {
         "start_ord": start_ord,
@@ -2520,6 +2539,7 @@ def simulate_pack(cache, espresso_count, cappuccino_count, drink_counts):
         "empty_ord": empty_ord,
         "elapsed_days": elapsed_days,
         "grams_per_day": weighted_used // max(1, elapsed_days),
+        "is_rough_forecast": is_rough_forecast,
     }
 
 
@@ -2647,13 +2667,21 @@ def draw_statistics_view():
             else:
                 display.text("Restdauer offen", 8, 54, scale=2)
 
+            # Display calibration status
+            status_text = None
             if pack_result["calibrated"]:
-                display.text("Lokal kalibriert", 8, 108, scale=1)
+                status_text = "Lokal kalibriert"
             else:
-                display.text("Grobe Schätzung", 8, 108, scale=1)
+                status_text = "Grobe Schätzung"
+            
+            # Add "(grob)" if forecast started today
+            if pack_result.get("is_rough_forecast", False):
+                status_text += " (grob)"
+            
+            display.text(status_text, 8, 108, scale=1)
 
     elif statistics_page in (3, 4, 5):
-        score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method = get_learning_status(cache)
+        score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status = get_learning_status(cache)
         display.set_pen(0)
 
         if statistics_page == 3:
@@ -2685,17 +2713,21 @@ def draw_statistics_view():
             if prediction is not None:
                 display.text(str(prediction) + " Kaffees", 8, 68, scale=3)
                 display.text(method, 8, 94, scale=1)
+                if model_status is not None:
+                    display.text(model_status, 8, 104, scale=1)
                 if base_mae is not None:
                     if method == "Modell" and model_mae is not None:
                         mae_text = str(round_one(model_mae)).replace('.', ',')
                     else:
                         mae_text = str(round_one(base_mae)).replace('.', ',')
-                    display.text("Ø Fehler im Rücktest: " + mae_text + " | " + str(backtest_count) + " Tage", 8, 112, scale=1)
+                    display.text("MAE im Rücktest: " + mae_text + " | " + str(backtest_count) + " Tage", 8, 112, scale=1)
                 else:
                     display.text("Vergleiche: 0 Tage", 8, 112, scale=1)
             else:
                 display.text("Zu wenig Daten", 8, 68, scale=2)
                 display.text(method, 8, 94, scale=1)
+                if model_status is not None:
+                    display.text(model_status, 8, 104, scale=1)
                 display.text("Vergleiche: " + str(backtest_count) + " Tage", 8, 112, scale=1)
 
         else:
