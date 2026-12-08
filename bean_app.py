@@ -1527,6 +1527,14 @@ def round_one(value):
     return rounded
 
 
+def weekday_name_safe(index, names):
+    if not isinstance(index, int):
+        return "--"
+    if 0 <= index < len(names):
+        return names[index]
+    return "--"
+
+
 def build_statistics_cache():
     global statistics_cache_key, statistics_cache
     gc.collect()
@@ -2924,7 +2932,7 @@ def draw_beanai_view():
     elif render_page == 1:
         tomorrow_text = ordinal_to_date(cache["today_ordinal"] + 1)
         display.text("FORECAST // T+1", 8, 26, scale=2)
-        display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
+        display.text("Morgen: " + tomorrow_text + " " + weekday_name_safe(target_weekday, day_names), 8, 48, scale=1)
 
         if prediction is not None:
             display.text("Engine: " + method, 8, 66, scale=1)
@@ -2989,7 +2997,7 @@ def draw_beanai_view():
         tomorrow_ord = cache["today_ordinal"] + 1
         tomorrow_date = ordinal_to_date(tomorrow_ord)
         tomorrow_short = tomorrow_date
-        tomorrow_weekday = day_names[target_weekday]
+        tomorrow_weekday = weekday_name_safe(target_weekday, day_names)
 
         display.text("FORECAST // T+1", 8, 26, scale=2)
         display.text(tomorrow_weekday + " " + tomorrow_short + "  n=" + str(tracked_days) + " BT=" + str(backtest_count), 8, 48, scale=1)
