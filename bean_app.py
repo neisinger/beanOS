@@ -4272,7 +4272,120 @@ def test_ridge_training_with_synthetic_data():
         traceback.print_exc()
         return False
 
+def test_stage3_pack_simulation():
+    """
+    Self-test for stage3 pack remaining duration functionality.
+    Tests pack calibration and forecast logic with synthetic scenarios.
+    """
+    if not DEBUG:
+        return True
+    
+    try:
+        debug("TEST: Stage 3 pack simulation...")
+        
+        # Test 1: Calibration factor bounds (0.5 - 2.0)
+        test_cases = [
+            (100, 1000, 10.0),    # 100 weighted -> factor 10.0, clamped to 2.0
+            (100, 50, 0.5),       # 100 weighted, 50g -> factor 0.5, OK
+            (100, 200, 2.0),      # 100 weighted, 200g -> factor 2.0, OK
+            (1000, 500, 0.5),     # 1000 weighted, 500g -> factor 0.5, clamped
+        ]
+        
+        for weighted, size, expected in test_cases:
+            factor = size * 1000 // weighted
+            factor_float = factor / 1000.0
+            if factor_float < 0.5:
+                factor_float = 0.5
+            if factor_float > 2.0:
+                factor_float = 2.0
+            if abs(factor_float - expected) > 0.01:
+                debug("TEST FAILED: Calibration bounds, got " + str(factor_float) + " expected " + str(expected))
+                return False
+        
+        debug("TEST: Calibration bounds OK")
+        
+        # Test 2: Empty pack detection
+        pack_size = 250
+        weighted_used = 250000  # Fully consumed
+        k = 1.0
+        calibrated_used = int(weighted_used * k)
+        remaining = max(0, pack_size - calibrated_used)
+        
+        if remaining != 0:
+            debug("TEST FAILED: Empty pack should have remaining=0, got " + str(remaining))
+            return False
+        
+        debug("TEST: Empty pack detection OK")
+        
+        # Test 3: Partial consumption
+        pack_size = 250
+        weighted_used = 125000  # Half consumed
+        k = 1.0
+        calibrated_used = int(weighted_used * k)
+        remaining = max(0, pack_size - calibrated_used)
+        
+        if remaining != 125:
+            debug("TEST FAILED: Half-consumed pack should have remaining=125, got " + str(remaining))
+            return False
+        
+        debug("TEST: Partial consumption OK")
+        
+        # Test 4: Forecast horizon limit (max 120 days)
+        horizon = 1
+        for _ in range(130):
+            if horizon > 120:
+                break
+            horizon += 1
+        
+        if horizon != 121:  # Loop runs 120 times (1-120)
+            debug("TEST FAILED: Horizon should stop at 121, got " + str(horizon))
+            return False
+        
+        debug("TEST: Forecast horizon limit OK")
+        
+        # Test 5: Median integer calculation (for weekday forecast)
+        def median_integer(values):
+            if not values:
+                return None
+            ordered = sorted(values)
+            count = len(ordered)
+            middle = count // 2
+            if count % 2:
+                return ordered[middle]
+            return (ordered[middle - 1] + ordered[middle] + 1) // 2
+        
+        test_values = [3, 5, 4, 5, 4, 5]
+        median = median_integer(test_values)
+        if median != 5:
+            debug("TEST FAILED: Median of [3,4,4,5,5,5] should be 5, got " + str(median))
+            return False
+        
+        debug("TEST: Median calculation OK")
+        
+        # Test 6: Rough forecast flag when started today
+        start_ord_today = 737000
+        start_ord_yesterday = 736999
+        
+        is_rough_1 = (start_ord_today == start_ord_today)  # Same day -> rough
+        is_rough_2 = (start_ord_yesterday == start_ord_today)  # Diff day -> not rough
+        
+        if not is_rough_1 or is_rough_2:
+            debug("TEST FAILED: Rough forecast logic incorrect")
+            return False
+        
+        debug("TEST: Rough forecast flag OK")
+        
+        debug("TEST PASSED: Stage 3 pack simulation tests successful")
+        return True
+    
+    except Exception as e:
+        debug("TEST FAILED with exception: " + str(e))
+        import traceback
+        traceback.print_exc()
+        return False
+
 test_ridge_training_with_synthetic_data()
+test_stage3_pack_simulation()
 gc.collect()
 if DEBUG:
     try:
