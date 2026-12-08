@@ -7,7 +7,7 @@ import badger2040
 
 try:
     display = badger2040.Badger2040()
-    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_update_speed(badger2040.UPDATE_TURBO)
     display.set_font("bitmap8")
     display.set_pen(15)
     display.clear()
@@ -34,11 +34,18 @@ try:
                 row_bytes = boot_file.read(37)
                 if len(row_bytes) < 37:
                     break
+                run_start = None
                 for col in range(296):
                     byte = row_bytes[col // 8]
                     bit_idx = 7 - (col % 8)
                     if (byte >> bit_idx) & 1:
-                        display.rectangle(col, row, 1, 1)
+                        if run_start is None:
+                            run_start = col
+                    elif run_start is not None:
+                        display.rectangle(run_start, row, col - run_start, 1)
+                        run_start = None
+                if run_start is not None:
+                    display.rectangle(run_start, row, 296 - run_start, 1)
             else:
                 boot_drawn = True
     except Exception:
