@@ -8,7 +8,7 @@
 ██████╔╝███████╗██║  ██║██║ ╚████║╚██████╔╝███████║
 ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
 
-        CONSUMPTION OS // BADGER2040 // NODE 02.7
+        CONSUMPTION OS // BADGER2040 // NODE 03.0
 ```
 
 **Lokales Kaffee-Tracking. Wartungssignale. Mustererkennung.**
@@ -230,78 +230,118 @@ Neue oder unvollständige Packungen werden als offene Prognose gekennzeichnet.
 
 ## ◈ beanAI
 
-> `LOCAL PREDICTION CORE / NO CLOUD / NO TELEMETRY`
+> `LOCAL PREDICTION CORE v3.0 / NO CLOUD / NO TELEMETRY / LEARN & PERSIST`
 
-beanAI ist ein kleines Mehrmodell auf dem Badger2040. Es verwendet keine externe KI und hält keine Nutzerwerte in einem Server.
+beanAI ist ein lokal lernendes Mehrmodell auf dem Badger2040. Es trainiert Ridge-Regression direkt auf dem Gerät und speichert Gewichte persistent in `brain.json`.
 
-### Lernsignale
+### Lernmodelle (v3.0)
 
-```text
-LAG 01  vorheriger Tag
-LAG 02  zweiter Vorgängertag
-LAG 07  gleiche Kalenderwoche
-LAG 14  zweite Woche
-ROLL 07  7-Tage-Mittelwert
-WEEKDAY morgen erwarteter Wochentag
-TRANS   Übergang viel → wenig
-```
+#### Stage 1: Base Forecast
+Basis-Vorhersage mittels Wochentagsmuster (7-Tage-Profil):
+- Durchschnitt pro Wochentag
+- Fallback wenn noch nicht genug Daten
+- Gewichte: Espresso 8g, Cappuccino 16g, Andere 10g
 
-### Modelle
+#### Stage 2: Ridge Regression (Neu - v3.0)
+Automatisches Lernen von Trinkmustern:
 
-1. Ähnlicher Verlaufskontext
-2. Historische Vorgänger-Nachfolger-Übergänge
-3. Wochentagsmodelle
-4. Kurzfristiger Trend
-5. Aktualitätsgewichtung
-
-Die Ausgabe ist eine ganze Kaffeemenge. Es wird kein Dezimalmittelwert gerundet.
-
-### Status-Level
-
-Das Level verbindet vier Signale:
-
-```text
-DATENDAUER       maximale Stufe bei 84 Erfassungstagen
-TAGESABDECKUNG   Anteil der Tage mit Kaffee
-WOCHENTAGE       abgedeckte Tage von Montag bis Sonntag
-QUALITÄT         Backtest-Treffer vergangener Vorhersagen
-```
-
-Ein Backtest simuliert frühere Vorhersagen aus älteren Daten und vergleicht sie mit den später tatsächlichen Tageswerten.
-
-| LEVEL | Bedeutung |
+| SIGNAL | ERKLÄRUNG |
 |---|---|
-| `1` | Erste Daten |
-| `2` | Muster entstehen |
-| `3` | Modell verliert Unsicherheit |
-| `4` | Aussagekräftiges Profil |
-| `5` | Sehr gute Daten- und Modellabdeckung |
+| `LAG-2` | Getränke vor 2 Tagen |
+| `LAG-7` | Getränke vor 7 Tagen |
+| `ROLL-7` | 7-Tage-Mittelwert |
+| `WEEKDAY` | One-Hot für jeden Wochentag (Mo–So) |
+| `BIAS` | Konstanter Offset |
 
-Nach 25 Tagen kann das Level abhängig von Datenabdeckung und Backtestqualität bereits bei 3 oder 4 liegen. Es ist keine reine Erfahrungsmonatsstufe.
+**11 Features total**. Ridge-Regression mit Cholesky-Zerlegung.
 
-### Vorhersageausgabe
+**Freigabebedingungen (ALLE müssen erfüllt sein):**
+1. ≥42 Trainingsbeispiele gesammelt
+2. ≥14 Tage mit überlappenden Vorhersagedaten
+3. Basis-Vorhersage funktioniert (MAE > 0)
+4. Modell mindestens 10% besser als Basis (model_mae ≤ 0.90 × base_mae)
+5. Zweiter Ridge-Lauf erfolgreich
 
-Die Vorhersage zeigt:
+Sobald alle Bedingungen erfüllt sind:
+- Status wechselt zu "**Modell**" auf Seite 4
+- Gewichte werden in `brain.json` gespeichert
+- Beim Neustart werden Gewichte automatisch geladen
 
-- morgiges Datum
-- morgigen Wochentag
-- vorhergesagte ganze Kaffeemenge
-- Sicherheitswert
+**Status-Anzeige auf Seite 4:**
+```text
+Modell                        (wenn Ridge freigegeben)
+Modell: 23/42 Beispiele      (wie viele bis Freigabe)
+Einfache Schätzung           (Standard für neue Geräte)
+Zu wenig Daten               (weder Ridge noch Basis verfügbar)
+```
+
+#### Stage 3: Packungsdauer-Prognose (Neu - v3.0)
+Vorhersage der Bohnenpackungs-Restdauer mit automatischer Kalibrierung:
+
+- **k-Faktor**: Median der letzten 3–5 gültigen Packungen (0,5–2,0 begrenzt)
+- **Forecast**: Morgen = Stage 2 Vorhersage, später = 7-Tage-Profil (letzte 28 Tage)
+- **Horizont**: max. 120 Tage
+- **Backtest**: 50% und 75% Packungsdauer mit damaligen Daten
+- **Kalibrierungsstatus**: "Lokal kalibriert" nur mit ≥3 Packungen UND ≥10% MAE-Verbesserung
+
+### Brain Persistence (v3.0)
+
+Trainierte Gewichte werden persistent gespeichert:
+
+| EIGENSCHAFT | WERT |
+|---|---|
+| **Datei** | `brain.json` (Geräte-Root) |
+| **Format** | JSON mit 6-stelliger Dezimalgenauigkeit |
+| **Speicherung** | Automatisch bei Ridge-Freigabe |
+| **Laden** | Automatisch beim Boot (wenn vorhanden) |
+| **Invalidierung** | Bei Log-Änderung, Datums-Rücksprung oder Reset |
+
+**Beispiel brain.json:**
+```json
+{
+  "weights": [0.123456, 1.234567, -0.234567, ...],
+  "training_count": 48,
+  "timestamp": "1000",
+  "feature_count": 11
+}
+```
+
+Die Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen ab der nächsten Berechnung.
+
+### Vorhersageausgabe (v3.0)
+
+**Seite 1–2: Getränke & Bohnen**
+- Verbrauch (heute + abgeschlossene Tage)
+- Packungsdauer-Prognose
+- Restdauer und Leerdatum
+- Kalibrierungsstatus
+
+**Seite 3: Status**
+- Lernfortschritt
+- Freigabebedingungen (falls noch nicht erfüllt)
+- Speicherverbrauch
+
+**Seite 4: Vorhersage**
+- Morgige Vorhersage (Getränke)
+- Modellstatus
+- Vergleich Base vs. Ridge (MAE + Testtage)
 
 ```text
 MORGEN: 08.12.2026 DI
 PROGNOSE: 2 KAFFEES
-SICHERHEIT: XX%
+MODELL: Ridge (23/42)
+MAE: 1,2 Tage (18 Vergleichstage)
 ```
 
-### Datenbasis
+### Datenbasis (v3.0)
 
-Statt abstrakter Abdeckung werden konkrete Werte gezeigt:
+Konkrete Metriken statt abstrakter Level:
 
 ```text
-Kaffeetage: XX
-Tage ohne Kaffee: XX
-Wochentage: X von 7
+Trainingsbeispiele: 23/42
+Modellstatus: Einfache Schätzung → Modell
+Packungen: 2 (Kalibrierung offen)
+Brain: brain.json vorhanden, 48 Beispiele
 ```
 
 ---
@@ -315,6 +355,27 @@ Wochentage: X von 7
 | `current_counts.txt` | laufende Tageszähler |
 | `achievements.json` | freigeschaltete Achievements |
 | `maintenance_status.json` | Wartungsstände und Grenzen |
+| `brain.json` | **[NEU v3.0]** Trainierte Ridge-Regressionsgewichte |
+
+### Brain.json (v3.0)
+
+Die `brain.json` Datei speichert trainierte Machine-Learning-Gewichte persistent:
+
+```json
+{
+  "weights": [0.123, 1.234, -0.345, ...],
+  "training_count": 48,
+  "timestamp": "1000",
+  "feature_count": 11
+}
+```
+
+**Automatisches Verhalten:**
+- **Speichern**: Wenn Ridge-Modell freigegeben wird (alle 5 Bedingungen erfüllt)
+- **Laden**: Automatisch beim Boot, wenn vorhanden
+- **Invalidieren**: Bei Log-Änderung, Datums-Rücksprung oder manueller Reset
+
+Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen sofort.
 
 ### Schreibroutine
 
@@ -328,6 +389,7 @@ KEEP  current_date.txt
 KEEP  current_counts.txt
 KEEP  achievements.json
 KEEP  maintenance_status.json
+KEEP  brain.json
 ```
 
 Nur Programmdateien und Assets überschreiben.
