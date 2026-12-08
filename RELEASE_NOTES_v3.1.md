@@ -1,4 +1,4 @@
-# beanOS v3.0 Release Notes
+# beanOS v3.1 Release Notes
 
 ## Overview
 
@@ -12,7 +12,7 @@
 
 ---
 
-## What's New in v3.0
+## What's New in v3.1
 
 ### Stage 2: Ridge-Regression Learning (Fixed)
 - **Status Logic Corrections**
@@ -86,12 +86,16 @@
 
 ## Technical Details
 
-### Ridge Regression Features (11 total)
+### Ridge Regression Features (13 total)
 1. Bias (constant)
 2–8. One-hot encoding for each weekday (Mon–Sun)
 9. Lag-2 (drinks 2 days ago)
 10. Lag-7 (drinks 7 days ago)
 11. 7-day rolling mean
+12. Seasonal sine (annual cycle)
+13. Seasonal cosine (annual cycle)
+
+Seasonal weights are released only after at least 365 tracked days.
 
 ### Model Release Conditions (ALL must be true)
 1. `test_training_count ≥ 42` - Enough examples to test
@@ -159,7 +163,8 @@
 - [ ] Verify model release and brain.json creation
 - [ ] Measure heap overhead and step duration
 - [ ] Test weight persistence across reboots
-- [ ] Extend with more learning features (time-of-day, seasonal)
+- [x] Seasonal learning with annual sin/cos features (minimum 365 tracking days)
+- [ ] Extend with time-of-day learning when device time becomes reliable
 
 ---
 
@@ -171,7 +176,7 @@
 
 ---
 
-**Version**: 3.0
+**Version**: 3.1
 **Commit Hash**: 0d86b4e  
 **Branches**: 
 - `stage2-fixes`: Learning status corrections

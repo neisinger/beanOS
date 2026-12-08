@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 3.0
+Version: 3.1
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -516,13 +516,13 @@ MAINTENANCE_TASKS = [
 # =============================================================================
 
 # Main menu options (German labels for user interface)
-menu_options = ["Bohnen", "Statistik-Matrix", "beanAI Konsole", "Tag reset", "Datum ändern", "Wartungshistorie", "Achievements", "Information"]
+menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Datum ändern", "Wartungshistorie", "Achievements", "Information"]
 
 # Menu state variables - control which screen/mode is currently active
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "3.0"
+version = "3.1"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
@@ -1868,7 +1868,7 @@ def get_statistics_window_values(cache):
 
 def load_drink_history(cache):
     today_ord = cache["today_ordinal"]
-    start_ord = today_ord - 168
+    start_ord = today_ord - RIDGE_HISTORY_DAYS
     values = {}
 
     if not file_exists(log_file):
@@ -1928,8 +1928,10 @@ def base_drink_prediction(target_ord, values):
     return None
 
 
-RIDGE_FEATURE_COUNT = 11
+RIDGE_FEATURE_COUNT = 13
 RIDGE_LAMBDA = 1.0
+RIDGE_HISTORY_DAYS = 365
+RIDGE_SEASONAL_MIN_TRACKING_DAYS = 365
 
 
 def drink_features(target_ord, values):
@@ -1946,6 +1948,17 @@ def drink_features(target_ord, values):
         return None
 
     mean_value = sum(mean_values) / len(mean_values)
+
+    date_parts_value = date_parts(ordinal_to_date(target_ord))
+    if date_parts_value is None:
+        return None
+    day, month, year = date_parts_value
+    leap_year = (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0))
+    month_lengths = (31, 29 if leap_year else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    day_of_year = sum(month_lengths[:month - 1]) + day
+    days_in_year = 366 if leap_year else 365
+    angle = 2.0 * math.pi * (day_of_year - 1) / days_in_year
+
     features = [1.0] * RIDGE_FEATURE_COUNT
     features[0] = 1.0
     for i in range(7):
@@ -1953,12 +1966,14 @@ def drink_features(target_ord, values):
     features[8] = lag2 / 10.0
     features[9] = lag7 / 10.0
     features[10] = mean_value / 10.0
+    features[11] = math.sin(angle)
+    features[12] = math.cos(angle)
     return features
 
 
 def count_ridge_examples(values, end_ord):
     count = 0
-    for target_ord in range(end_ord - 167, end_ord + 1):
+    for target_ord in range(end_ord - RIDGE_HISTORY_DAYS + 1, end_ord + 1):
         if target_ord not in values:
             continue
         if drink_features(target_ord, values) is not None:
@@ -1971,7 +1986,7 @@ def ridge_solve(values, end_ord):
     xty = [0.0] * RIDGE_FEATURE_COUNT
 
     example_count = 0
-    for target_ord in range(end_ord - 167, end_ord + 1):
+    for target_ord in range(end_ord - RIDGE_HISTORY_DAYS + 1, end_ord + 1):
         if target_ord not in values:
             continue
         features = drink_features(target_ord, values)
@@ -2054,7 +2069,8 @@ def save_brain_weights(weights, training_count, timestamp):
             "weights": [round(w, 6) for w in weights],
             "training_count": training_count,
             "timestamp": str(timestamp),
-            "feature_count": RIDGE_FEATURE_COUNT
+            "feature_count": RIDGE_FEATURE_COUNT,
+            "seasonal_features": ["season_sin", "season_cos"]
         }
         content = json.dumps(brain_data)
         safe_write_file(brain_file, content)
@@ -2148,7 +2164,7 @@ def get_learning_status(cache):
     full_training_count = 0
     model_released = False
     model_available = False
-    if test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
+    if tracking_days >= RIDGE_SEASONAL_MIN_TRACKING_DAYS and test_training_count >= 42 and ridge_common_count >= 14 and base_mae is not None and base_mae > 0 and model_mae is not None:
         if model_mae <= base_mae * 0.90:
             full_weights, full_training_count = ridge_solve(values, target_ord - 1)
             if full_weights is not None and full_training_count >= 42:
@@ -2185,7 +2201,9 @@ def get_learning_status(cache):
         else:
             method = "Einfache Schätzung"
             # Determine which condition failed for model release
-            if test_training_count < 42:
+            if tracking_days < RIDGE_SEASONAL_MIN_TRACKING_DAYS:
+                unmet_condition = "seasonal_tracking_days < 365"
+            elif test_training_count < 42:
                 unmet_condition = "test_training_count < 42"
             elif ridge_common_count < 14:
                 unmet_condition = "ridge_common_count < 14"
@@ -2259,6 +2277,8 @@ def get_learning_status(cache):
             model_status = "Modell nicht besser als Basis"
         elif full_training_count < 42:
             model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
+    elif tracking_days < RIDGE_SEASONAL_MIN_TRACKING_DAYS:
+        model_status = "Modell: " + str(tracking_days) + "/365 Saison-Tage"
     elif test_training_count < 42:
         model_status = "Modell: " + str(test_training_count) + "/" + str(42) + " Beispiele"
     elif ridge_common_count < 14:
@@ -2704,7 +2724,7 @@ def draw_statistics_view():
         start_text = "seit " + cache["first_date"]
     else:
         start_text = "seit --.--.----"
-    start_x = WIDTH - display.measure_text(start_text, 1) - 6
+    start_x = WIDTH - display.measure_text(start_text, 1) - 49
     display.text(start_text, start_x, 2)
 
     display.set_pen(0)
@@ -2845,7 +2865,7 @@ def draw_beanai_view():
     display.rectangle(0, 0, WIDTH, 20)
     display.set_pen(15)
     display.set_font("bitmap8")
-    display.text("beanAI // NEURAL CORE", 8, 2)
+    display.text("beanAI", 8, 2)
     date_text = format_date(time.localtime(current_date))
     date_x = WIDTH - display.measure_text(date_text, 1) - 49
     display.text(date_text, date_x, 2)
@@ -2878,19 +2898,25 @@ def draw_beanai_view():
         display.text("Morgen: " + tomorrow_text + " " + day_names[target_weekday], 8, 48, scale=1)
 
         if prediction is not None:
-            display.text(str(prediction) + " Kaffees", 8, 66, scale=3)
-            display.text("Engine: " + method, 8, 94, scale=1)
+            display.text("Engine:", 8, 66, scale=1)
+            display.text(method, 8, 78, scale=2)
             if model_status is not None:
-                display.text(model_status, 8, 104, scale=1)
+                display.text(model_status, 8, 96, scale=1)
             if base_mae is not None:
                 base_text = str(round_one(base_mae)).replace('.', ',')
                 if model_mae is not None:
                     model_text = str(round_one(model_mae)).replace('.', ',')
                 else:
                     model_text = "n/a"
-                display.text("MAE B:" + base_text + " M:" + model_text + " T:" + str(backtest_count), 8, 112, scale=1)
+                display.text("MAE B:" + base_text + " M:" + model_text, 8, 108, scale=1)
+                display.text("Vergleichstage: " + str(backtest_count), 8, 112, scale=1)
             else:
-                display.text("MAE: keine Vergleichsdaten", 8, 112, scale=1)
+                display.text("MAE: keine Daten", 8, 108, scale=1)
+
+            prediction_text = str(prediction) + " Kaffees"
+            prediction_width = display.measure_text(prediction_text, 3)
+            prediction_x = WIDTH - prediction_width - 8
+            display.text(prediction_text, prediction_x, 66, scale=3)
         else:
             display.text("Noch keine Prognose", 8, 66, scale=2)
             display.text("Engine: " + method, 8, 94, scale=1)
@@ -2908,10 +2934,11 @@ def draw_beanai_view():
         ridge_examples = count_ridge_examples(values, cache["today_ordinal"] - 1)
 
         display.text("DATA MATRIX", 8, 26, scale=2)
-        display.text(detail, 8, 48, scale=1)
-        display.text("Kaffeetage: " + str(used_days), 8, 64, scale=1)
-        display.text("Wochentage: " + str(weekday_covered) + "/7", 8, 80, scale=1)
-        display.text("Ridge-Beispiele: " + str(ridge_examples) + "/42", 8, 96, scale=1)
+        display.text(detail, 8, 42, scale=1)
+        display.text("Kaffeetage: " + str(used_days), 8, 54, scale=1)
+        display.text("Wochentage: " + str(weekday_covered) + "/7", 8, 66, scale=1)
+        display.text("Ridge-Beispiele: " + str(ridge_examples) + "/42", 8, 78, scale=1)
+        display.text("Saison: " + str(min(cache["tracking_days"], 365)) + "/365 Tage", 8, 104, scale=1)
         if model_status is not None:
             display.text(model_status, 8, 112, scale=1)
 
@@ -3938,11 +3965,16 @@ def button_pressed(pin):
                     statistics_window = 7
                 else:
                     statistics_window = 30
+                gc.collect()
                 try:
                     build_statistics_cache()
-                except Exception:
+                except Exception as error:
+                    debug("DEBUG: A window switch failed: " + str(error))
                     statistics_window = 7
-                update_display(True)
+                    statistics_cache_key = None
+                    statistics_cache = None
+                statistics_refresh_count += 1
+                anti_ghosting_full_refresh()
                 return
             if display.pressed(BUTTON_B):
                 if statistics_window == 7:
@@ -3951,11 +3983,16 @@ def button_pressed(pin):
                     statistics_window = 0
                 else:
                     statistics_window = 7
+                gc.collect()
                 try:
                     build_statistics_cache()
-                except Exception:
+                except Exception as error:
+                    debug("DEBUG: B window switch failed: " + str(error))
                     statistics_window = 7
-                update_display(True)
+                    statistics_cache_key = None
+                    statistics_cache = None
+                statistics_refresh_count += 1
+                anti_ghosting_full_refresh()
                 return
         elif display.pressed(BUTTON_A) or display.pressed(BUTTON_B) or display.pressed(BUTTON_C):
             anti_ghosting_full_refresh()
@@ -4557,8 +4594,8 @@ while True:
         else:
             last_button_press_time[btn] = 0
 
-    # Während Statistik- und Achievement-Ansichten den Sleep-Timer pausieren.
-    if view_statistics_active or view_achievements_active:
+    # Während Statistik-, Achievement- und beanAI-Ansichten den Sleep-Timer pausieren.
+    if view_statistics_active or view_achievements_active or view_beanai_active:
         last_interaction_time = time.time()
     elif time.time() - last_interaction_time > 15:
         # Nicht in den Schlafmodus gehen, wenn eine Wartungswarnung angezeigt wird

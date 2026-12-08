@@ -48,9 +48,9 @@ Das **beanAI Brain System** trainiert ein Ridge-Regressions-Modell direkt auf de
 
 ## Ridge-Regression Modell
 
-### Die 11 Features
+### Die 13 Features
 
-Ridge-Regression mit **11 Input-Features** trainiert automatische Muster:
+Ridge-Regression mit **13 Input-Features** trainiert automatische Muster:
 
 | # | Feature | Erklärung | Beispiel |
 |---|---------|-----------|---------|
@@ -59,6 +59,8 @@ Ridge-Regression mit **11 Input-Features** trainiert automatische Muster:
 | 8 | **LAG-2** | Drinks vor 2 Tagen | 3 Espressos |
 | 9 | **LAG-7** | Drinks vor 7 Tagen (gleicher Wochentag) | 4 Cappuccinos |
 | 10 | **ROLL-7** | 7-Tage-Mittelwert | 3.2 Drinks/Tag |
+| 11 | **SEASON-SIN** | Sinus des Jahreszyklus | Jahreszeit-Signal |
+| 12 | **SEASON-COS** | Kosinus des Jahreszyklus | Jahreszeit-Signal |
 
 ### One-Hot Encoding für Wochentage
 
@@ -639,6 +641,6 @@ brain_file = "brain.json"     # Dateiname für Persistierung
 
 ---
 
-**Version**: 3.0  
+**Version**: 3.1
 **Letzte Aktualisierung**: 2026-12-08  
 **Author**: neisinger / beanOS Team
