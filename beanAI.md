@@ -44,6 +44,23 @@ Das **beanAI Brain System** trainiert ein Ridge-Regressions-Modell direkt auf de
 └─────────────────────────────────────────────────────┘
 ```
 
+### Anzeigen auf der Vergleichsseite
+
+| Anzeige | Bedeutung |
+|---|---|
+| **MAE** | Mean Absolute Error: durchschnittliche Abweichung der zurückgerechneten Vorhersagen in Kaffees pro Tag. Je kleiner, desto genauer. |
+| **MAE B** | MAE der einfachen Basis-Schätzung. |
+| **MAE M** | MAE des Ridge-Modells. |
+| **n=** | Anzahl der abgeschlossenen Tage mit nutzbaren Getränkedaten. |
+| **BT=** | Anzahl der Tage im Backtest, für die sowohl Basis als auch Modell eine Vorhersage liefern konnten. |
+| **AKTIV** | Die Vorhersage wird aktuell für den nächsten Tag verwendet. |
+| **SCHATTEN** | Das Modell wird berechnet und sichtbar verglichen, bleibt aber hinter der besseren Basis-Schätzung. |
+| **EXP.** | Das Modell ist mit weniger als 42 Trainingsbeispielen noch experimentell. |
+
+Beispiel: `MAE 1,4` bedeutet, dass die Vorhersage im Backtest durchschnittlich
+um 1,4 Kaffees pro Tag vom tatsächlichen Wert abwich. Bei `BT=5` beruht dieser
+Vergleich auf fünf gemeinsamen Testtagen.
+
 ---
 
 ## Ridge-Regression Modell
