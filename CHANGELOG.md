@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.3 - 2026-12-09
+
+- Fix: Hauptscreen zeigt "ANDERE" aus allen sonstigen Tagesgetränken korrekt an, auch nach Neustart.
+- Persistenz: `current_counts.txt` speichert jetzt Espresso, Cappuccino, Batterie-Counter und alle Sonstige-Zähler.
+- Migration: Ältere `current_counts.txt`-Formate werden einmalig aus dem Tageslog ergänzt.
+- Performance: Wartungswarnungen verwenden zuerst den Cache, bevor Konfiguration/Status erneut geladen werden.
+- UI: Statistiktext `Seit: dd.mm.yyyy` auf der Statistikseite etwa 15px nach links verschoben.
+
 ## 4.0.2 - 2026-12-09
 
 - Den Ridge-Backtest bei kleinen Datenmengen dynamisch aufteilen.

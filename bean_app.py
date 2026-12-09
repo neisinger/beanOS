@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.0.2
+Version: 4.0.3
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -576,7 +576,7 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.0.2"
+version = "4.0.3"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
@@ -1864,7 +1864,9 @@ def update_file(file, content):
     safe_write_file(file, content)
 
 def save_counts():
-    update_file(count_file, f"{espresso_count},{cappuccino_count},{battery_reminder_count}")
+    counts = [espresso_count, cappuccino_count, battery_reminder_count]
+    counts.extend(drink_counts)
+    update_file(count_file, ",".join(map(str, counts)))
 
 current_date = get_from_file(date_file, time.mktime((2025, 2, 5, 0, 0, 0, 0, 0, -1)), parse_date)
 count_values = get_from_file(count_file, "0,0,0").split(',')
@@ -1951,9 +1953,6 @@ maintenance_warning_tasks = []
 
 def check_maintenance_warnings():
     global maintenance_warning_tasks, maintenance_cache_key, maintenance_cache_value
-    tasks = load_maintenance_config()
-    status = load_maintenance_status()
-    warnings = []
     today = int(time.mktime(time.localtime(current_date)) // 86400)  # Tag als Zahl
     total_drinks = espresso_count + cappuccino_count + sum(drink_counts)
 
@@ -1961,6 +1960,10 @@ def check_maintenance_warnings():
     if maintenance_cache_key == cache_key and maintenance_cache_value is not None:
         maintenance_warning_tasks = maintenance_cache_value
         return maintenance_cache_value
+
+    tasks = load_maintenance_config()
+    status = load_maintenance_status()
+    warnings = []
     # Finde das erste Tagesdatum im Logfile, ohne den vollständigen Cache aufzubauen
     first_day = today
     if file_exists(log_file):
@@ -3889,7 +3892,7 @@ def update_display(full_update=False):
 
             # Zeitraum
             if first_date:
-                display.text(f"Seit: {first_date}", 10, y_pos, scale=1)
+                display.text(f"Seit: {first_date}", 0, y_pos, scale=1)
             else:
                 display.text("Keine Daten verfügbar", 10, y_pos, scale=1)
 
@@ -4636,12 +4639,22 @@ count_values = get_from_file(count_file, "0,0,0").split(',')
 espresso_count = int(count_values[0]) if len(count_values) > 0 else 0
 cappuccino_count = int(count_values[1]) if len(count_values) > 1 else 0
 battery_reminder_count = int(count_values[2]) if len(count_values) > 2 else 0
+if len(count_values) > 3:
+    for i in range(len(drink_counts)):
+        column = i + 3
+        if column < len(count_values):
+            try:
+                drink_counts[i] = int(count_values[column])
+            except ValueError:
+                drink_counts[i] = 0
 button_press_count, temp_date, refresh_count = 0, current_date, 0
 
 gc.collect()
-# Die Tageszahlen werden bereits schnell aus current_counts.txt geladen.
-# Das vollständige Logfile wird nur bei Nachladewünschen in nap()/Reset
-# oder anderen Dateioperationen neu ausgewertet.
+# Ältere current_counts-Dateien enthalten noch keine Sonstige-Zähler.
+# Nur dann einmal aus der heutigen Logzeile migrieren.
+if len(count_values) < 3 + len(drink_counts):
+    load_counters_from_log(log_file)
+    save_counts()
 gc.collect()
 
 # Test function for ridge training with synthetic data
