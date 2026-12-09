@@ -641,6 +641,6 @@ brain_file = "brain.json"     # Dateiname für Persistierung
 
 ---
 
-**Version**: 4.0.0
+**Version**: 4.0.1
 **Letzte Aktualisierung**: 2026-12-08  
 **Author**: neisinger / beanOS Team
