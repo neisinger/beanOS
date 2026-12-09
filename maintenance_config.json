@@ -1,4 +1,5 @@
 {
+  "nap_screen_enabled": true,
   "tasks": [
     {"name": "cleaning", "interval": 7},
     {"name": "descaling", "interval": 28},

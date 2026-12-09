@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 3.1.1
+Version: 4.0.0
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -369,6 +369,43 @@ BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN, LED = badger2040.BUTTON_A,
 # Initialize LED pin for local computation activity indication
 led = machine.Pin(LED, machine.Pin.OUT)
 
+def pulse_led_ack(duration_ms=30):
+    led.value(1)
+    sleep_ms(duration_ms)
+    led.value(0)
+
+
+def blink_morse_text(text, unit=0.12):
+    morse_map = {
+        "A": ".-",
+        "B": "-...",
+        "E": ".",
+        "F": "..-.",
+        "K": "-.-",
+        "N": "-.",
+    }
+
+    def led_on(duration):
+        led.value(1)
+        time.sleep(duration)
+        led.value(0)
+
+    normalized = text.upper()
+    for letter_index, letter in enumerate(normalized):
+        code = morse_map.get(letter)
+        if not code:
+            continue
+        for symbol_index, symbol in enumerate(code):
+            if symbol == ".":
+                led_on(unit)
+            elif symbol == "-":
+                led_on(unit * 3)
+            if symbol_index < len(code) - 1:
+                time.sleep(unit)
+        if letter_index < len(normalized) - 1:
+            time.sleep(unit * 3)
+    led.value(0)
+
 # =============================================================================
 # BITMAP ICON SUPPORT
 # =============================================================================
@@ -539,15 +576,43 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "3.1.1"
+version = "4.0.0"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
 SLEEP_TIMEOUT_SECONDS = 20
+NAP_SCREEN_ENABLED_DEFAULT = True
+NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
 
 def debug(msg):
     if DEBUG:
         print(msg)
+
+def load_runtime_config():
+    global NAP_SCREEN_ENABLED
+    NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
+
+    config_path = "maintenance_config.json"
+    if not file_exists(config_path):
+        return
+
+    try:
+        with open(config_path, 'r') as config_file:
+            config = json.load(config_file)
+    except Exception as error:
+        print("Fehler beim Laden von maintenance_config.json: " + str(error))
+        return
+
+    if not isinstance(config, dict):
+        print("Ungültige maintenance_config.json: JSON-Objekt erwartet")
+        return
+
+    if "nap_screen_enabled" in config:
+        config_value = config["nap_screen_enabled"]
+        if isinstance(config_value, bool):
+            NAP_SCREEN_ENABLED = config_value
+        else:
+            print("Ungültiger Wert für nap_screen_enabled: true/false erwartet")
 
 # File system cache
 fs_cache_key = 0
@@ -625,14 +690,24 @@ log_cache_key = None
 log_cache_value = None
 log_write_counter = 0
 achievements_write_counter = 0
+learning_status_cache_key = None
+learning_status_cache_value = None
+
+# LED notification pattern: two short flashes every few seconds
+NOTIFICATION_LED_CYCLE_SECONDS = 3.0
+NOTIFICATION_LED_PULSE_SECONDS = 0.06
+NOTIFICATION_LED_GAP_SECONDS = 0.12
+notification_led_cycle_start = 0.0
 
 def invalidate_log_cache():
-    global log_write_counter, log_cache_key, log_cache_value, statistics_cache_key, statistics_cache
+    global log_write_counter, log_cache_key, log_cache_value, statistics_cache_key, statistics_cache, learning_status_cache_key, learning_status_cache_value
     log_write_counter += 1
     log_cache_key = None
     log_cache_value = None
     statistics_cache_key = None
     statistics_cache = None
+    learning_status_cache_key = None
+    learning_status_cache_value = None
     invalidate_fs_cache()
     mark_ui_dirty()
 
@@ -650,6 +725,8 @@ def finalize_render(screen, signature):
     ui_dirty = False
     last_render_screen = screen
     last_render_signature = signature
+
+load_runtime_config()
 # =============================================================================
 # NAVIGATION AND SELECTION VARIABLES
 # =============================================================================
@@ -661,10 +738,10 @@ maintenance_history_scroll = 0            # Scroll offset for maintenance histor
 # Achievement menu navigation
 achievement_selected = 0                   # Currently selected achievement
 
-# Statistics page navigation: 0 Getränke, 1 Wochentage, 2 Bohnen
+# Statistics page navigation: 0 Wochentage, 1 Getränke, 2 Bohnen
 statistics_page = 0
 statistics_window = 7  # 7, 30 oder 0 (Gesamt seit Trackingstart)
-beanai_page = 0  # 0 Status, 1 Modellvergleich, 2 Vorhersage, 3 Datenbasis
+beanai_page = 0  # 0 Vorhersage, 1 Modellvergleich, 2 Status, 3 Datenbasis
 statistics_refresh_count = 0
 statistics_cache_key = None
 statistics_cache = None
@@ -1046,6 +1123,38 @@ def handle_notification_input():
             return True
 
     return False
+
+
+def update_notification_led_pattern():
+    global notification_led_cycle_start
+    if not notification_active:
+        if notification_led_cycle_start != 0.0:
+            notification_led_cycle_start = 0.0
+            led.value(0)
+        return
+    notif_type = notification_data.get("type")
+    if notif_type not in ("achievement", "maintenance"):
+        if notification_led_cycle_start != 0.0:
+            notification_led_cycle_start = 0.0
+        led.value(0)
+        return
+
+    now = time.time()
+    if notification_led_cycle_start == 0.0:
+        notification_led_cycle_start = now
+
+    elapsed = now - notification_led_cycle_start
+    if elapsed >= NOTIFICATION_LED_CYCLE_SECONDS:
+        notification_led_cycle_start = now
+        elapsed = 0.0
+
+    first_pulse = elapsed < NOTIFICATION_LED_PULSE_SECONDS
+    second_start = NOTIFICATION_LED_PULSE_SECONDS + NOTIFICATION_LED_GAP_SECONDS
+    second_end = second_start + NOTIFICATION_LED_PULSE_SECONDS
+    second_pulse = second_start <= elapsed < second_end
+    led.value(1 if (first_pulse or second_pulse) else 0)
+
+
 def load_achievements():
     if file_exists(achievements_file):
         try:
@@ -1700,29 +1809,32 @@ def nap():
     drink_menu_active = False
     bean_pack_menu_active = False
 
-    # Sleep-Screen sofort zeichnen, wenn der normale Hauptscreen ausgeblendet wird.
-    # UPDATE_NORMAL liefert hier einen volleren E-Ink-Refresh als UPDATE_FAST.
-    display.set_update_speed(badger2040.UPDATE_NORMAL)
-    display.set_pen(15)
-    display.clear()
-    sleep_bg_drawn = False
-    sleep_bg_file = get_sleep_bitmap_file()
-    if sleep_bg_file:
-        sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
-    if not sleep_bg_drawn:
-        for fallback_file in get_sleep_bitmap_fallback_files():
-            if fallback_file == sleep_bg_file:
-                continue
-            if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
-                sleep_bg_drawn = True
-                break
-    if not sleep_bg_drawn:
-        print("Sleep-Hintergrund konnte nicht geladen werden")
-        display.set_pen(0)
-        sleep_text = "beanOS schläft"
-        display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
-    display.update()
-    time.sleep(1)
+    if NAP_SCREEN_ENABLED:
+        # Sleep-Screen sofort zeichnen, wenn der normale Hauptscreen ausgeblendet wird.
+        # UPDATE_NORMAL liefert hier einen volleren E-Ink-Refresh als UPDATE_FAST.
+        display.set_update_speed(badger2040.UPDATE_NORMAL)
+        display.set_pen(15)
+        display.clear()
+        sleep_bg_drawn = False
+        sleep_bg_file = get_sleep_bitmap_file()
+        if sleep_bg_file:
+            sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
+        if not sleep_bg_drawn:
+            for fallback_file in get_sleep_bitmap_fallback_files():
+                if fallback_file == sleep_bg_file:
+                    continue
+                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                    sleep_bg_drawn = True
+                    break
+        if not sleep_bg_drawn:
+            print("Sleep-Hintergrund konnte nicht geladen werden")
+            display.set_pen(0)
+            sleep_text = "beanOS schläft"
+            display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
+        display.update()
+        time.sleep(1)
+    else:
+        debug("Nap-Screen per Konfiguration deaktiviert")
 
     for i in range(5, 0, -1):
         debug(f"{i}...")
@@ -1734,11 +1846,19 @@ def nap():
 
     time.sleep(1)
 
+    debug("System entering nap - blinking BEAN in Morse")
+    blink_morse_text("BEAN")
+
     debug("System turned off")
     display.halt()
 
+    debug("System woke up - blinking KAFFEE in Morse")
+    blink_morse_text("KAFFEE")
+
     # Nach dem Aufwachen Zähler aus Logdatei laden
     load_counters_from_log(log_file)
+    # Nach dem Wakeup den Hauptscreen einmal voll refreshen (gegen blasse Darstellung).
+    anti_ghosting_full_refresh()
 
 def update_file(file, content):
     safe_write_file(file, content)
@@ -2323,6 +2443,23 @@ def get_learning_status(cache):
     return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction
 
 
+def get_learning_status_cached(cache):
+    global learning_status_cache_key, learning_status_cache_value
+    cache_key = (log_write_counter, current_date)
+    if learning_status_cache_key == cache_key and learning_status_cache_value is not None:
+        return learning_status_cache_value
+
+    led.value(1)
+    try:
+        result = get_learning_status(cache)
+    finally:
+        led.value(0)
+
+    learning_status_cache_key = cache_key
+    learning_status_cache_value = result
+    return result
+
+
 def get_learning_status_legacy(cache):
     tracking_days = cache["tracking_days"]
     day_totals = cache["day_totals"]
@@ -2750,13 +2887,13 @@ def draw_statistics_view():
     display.set_pen(15)
     display.set_font("bitmap8")
 
-    titles = ("GETRÄNKE", "WOCHENTAGE", "BOHNEN")
+    titles = ("WOCHENTAGE", "GETRÄNKE", "BOHNEN")
     display.text(titles[statistics_page], 10, 2)
     if cache["first_date"]:
         start_text = "seit " + cache["first_date"]
     else:
         start_text = "seit --.--.----"
-    start_x = WIDTH - display.measure_text(start_text, 1) - 49
+    start_x = WIDTH - display.measure_text(start_text, 1) - 60
     display.text(start_text, start_x, 2)
 
     display.set_pen(0)
@@ -2766,31 +2903,6 @@ def draw_statistics_view():
     display.set_pen(0)
 
     if statistics_page == 0:
-        if not values:
-            display.text("Keine erfassten Tage", 8, 30, scale=2)
-        else:
-            total = sum(values)
-            average = total / len(values) if len(values) > 0 else 0
-            window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
-            display.text(window_name, 8, 25, scale=1)
-            display.text(f"ca. {average:.1f} Getränke/Tag", 8, 43, scale=2)
-            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 60, scale=1)
-
-            espresso = 0
-            cappuccino = 0
-            start_ord = cache["today_ordinal"] - len(values)
-            for date_str, espresso_value, cappuccino_value, other_values in get_log_cache()["day_entries"]:
-                ord_value = date_to_ordinal(date_str)
-                if ord_value is not None and start_ord <= ord_value < cache["today_ordinal"]:
-                    espresso += espresso_value
-                    cappuccino += cappuccino_value
-
-            espresso_per_day = espresso / len(values) if len(values) > 0 else 0
-            cappuccino_per_day = cappuccino / len(values) if len(values) > 0 else 0
-            display.text("Espresso: " + str(espresso) + " (" + str(round_one(espresso_per_day)).replace('.', ',') + "/Tag)", 8, 82, scale=1)
-            display.text("Cappuccino: " + str(cappuccino) + " (" + str(round_one(cappuccino_per_day)).replace('.', ',') + "/Tag)", 8, 102, scale=1)
-
-    elif statistics_page == 1:
         if not values:
             display.text("Keine Daten im Zeitraum", 8, 35, scale=2)
         else:
@@ -2841,34 +2953,63 @@ def draw_statistics_view():
                             value_x = x + ((24 - value_width) // 2)
                             display.text(value_text, value_x, 82 - height, scale=1)
 
-    elif statistics_page == 2:
-        pack_result = simulate_pack(cache, espresso_count, cappuccino_count, drink_counts)
-        if pack_result is None:
-            display.text("Keine Packung erfasst", 8, 32, scale=2)
-            display.text("Packung seit -", 8, 58, scale=1)
-            display.text("Restdauer offen", 8, 82, scale=2)
+    elif statistics_page == 1:
+        if not values:
+            display.text("Keine erfassten Tage", 8, 30, scale=2)
         else:
-            display.text("Packung seit " + pack_result["start_date"], 8, 28, scale=1)
-            if pack_result["remaining"] <= 0:
-                display.text("Rechnerisch aufgebraucht", 8, 54, scale=2)
-            elif pack_result["rest_days"] is not None:
-                display.text("noch ca. " + str(pack_result["rest_days"]) + " Tage", 8, 54, scale=2)
-                display.text("leer am " + ordinal_to_date(pack_result["empty_ord"]), 8, 82, scale=1)
-            else:
-                display.text("Restdauer offen", 8, 54, scale=2)
+            total = sum(values)
+            average = total / len(values) if len(values) > 0 else 0
+            window_name = "7 Tage" if statistics_window == 7 else "30 Tage" if statistics_window == 30 else "Gesamt"
+            display.text(window_name, 8, 25, scale=1)
+            display.text(f"ca. {average:.1f} Getränke/Tag", 8, 43, scale=2)
+            display.text(f"{len([v for v in values if v == 0])} von {len(values)} Tagen ohne Kaffee", 8, 60, scale=1)
 
-            # Display calibration status
-            status_text = None
-            if pack_result["calibrated"]:
-                status_text = "Lokal kalibriert"
-            else:
-                status_text = "Grobe Schätzung"
-            
-            # Add "(grob)" if forecast started today
-            if pack_result.get("is_rough_forecast", False):
-                status_text += " (grob)"
-            
-            display.text(status_text, 8, 108, scale=1)
+            espresso = 0
+            cappuccino = 0
+            start_ord = cache["today_ordinal"] - len(values)
+            for date_str, espresso_value, cappuccino_value, other_values in get_log_cache()["day_entries"]:
+                ord_value = date_to_ordinal(date_str)
+                if ord_value is not None and start_ord <= ord_value < cache["today_ordinal"]:
+                    espresso += espresso_value
+                    cappuccino += cappuccino_value
+
+            espresso_per_day = espresso / len(values) if len(values) > 0 else 0
+            cappuccino_per_day = cappuccino / len(values) if len(values) > 0 else 0
+            display.text("Espresso: " + str(espresso) + " (" + str(round_one(espresso_per_day)).replace('.', ',') + "/Tag)", 8, 82, scale=1)
+            display.text("Cappuccino: " + str(cappuccino) + " (" + str(round_one(cappuccino_per_day)).replace('.', ',') + "/Tag)", 8, 102, scale=1)
+
+    elif statistics_page == 2:
+        completed_packs = cache["completed_packs"]
+        completed_pack_count = len(completed_packs)
+        completed_days = sum(days for _, _, days in completed_packs)
+        completed_grams = sum(size for size, _, _ in completed_packs)
+        completed_drinks = sum(usage for _, usage, _ in completed_packs)
+
+        packs_per_year = (completed_pack_count / completed_days) * 365 if completed_days > 0 else None
+        average_pack_size = (completed_grams / completed_pack_count) if completed_pack_count > 0 else None
+        beans_per_year_grams = packs_per_year * average_pack_size if packs_per_year is not None and average_pack_size is not None else None
+        grams_per_drink = (completed_grams / completed_drinks) if completed_drinks > 0 else None
+
+        all_values = cache["window_all"]
+        drinks_per_day = (sum(all_values) / len(all_values)) if len(all_values) > 0 else None
+        days_for_100g = 100 / (grams_per_drink * drinks_per_day) if grams_per_drink is not None and drinks_per_day is not None and drinks_per_day > 0 else None
+
+        if beans_per_year_grams is None:
+            display.text("Bohnen/Jahr: -", 8, 30, scale=1)
+        else:
+            display.text("Bohnen/Jahr:", 8, 30, scale=1)
+            display.text("ca. " + str(round_one(beans_per_year_grams / 1000)).replace('.', ',') + " kg", 8, 46, scale=2)
+
+        if grams_per_drink is None:
+            display.text("ca. - g/Getränk", 8, 76, scale=1)
+        else:
+            detail = " (" + str(completed_pack_count) + " Pack.)"
+            display.text("ca. " + str(round_one(grams_per_drink)).replace('.', ',') + " g/Getränk" + detail, 8, 76, scale=1)
+
+        if days_for_100g is None:
+            display.text("100g reichen - Tage", 8, 108, scale=1)
+        else:
+            display.text("100g reichen " + str(round_one(days_for_100g)).replace('.', ',') + " Tage", 8, 108, scale=1)
 
     if statistics_page in (0, 1):
         display.set_pen(15)
@@ -2888,10 +3029,10 @@ def draw_statistics_view():
 
 def draw_beanai_view():
     cache = build_statistics_cache()
-    learning = get_learning_status(cache)
+    learning = get_learning_status_cached(cache)
     score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction = learning
     day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
-    page_order = (0, 3, 1, 2)
+    page_order = (1, 3, 0, 2)
     if 0 <= beanai_page < len(page_order):
         render_page = page_order[beanai_page]
     else:
@@ -3079,11 +3220,6 @@ def draw_beanai_view():
             pipeline_text += " (Schatten)"
         display.text(pipeline_text, 8, 108, scale=1)
 
-    display.set_pen(15)
-    display.rectangle(0, 118, WIDTH, 10)
-    display.set_pen(0)
-    display.text("UP/DOWN Seite  C Zurueck", 8, 120, scale=1)
-
 
 def build_render_signature(screen, maintenance_warnings):
     if screen == "maintenance_history":
@@ -3134,8 +3270,6 @@ def build_render_signature(screen, maintenance_warnings):
 
 def update_display(full_update=False):
     global statistics_page, beanai_page, menu_active, achievement_selected, maintenance_history_scroll
-
-    led.value(1 if view_beanai_active else 0)
 
     # Prüfe zuerst auf Benachrichtigungen
     if handle_notification_display():
@@ -3615,11 +3749,11 @@ def update_display(full_update=False):
 
         # Titel je nach Seite
         if statistics_page == 0:
-            display.text("Gesamtstatistik", 10, 2)
+            display.text("Wochentage", 10, 2)
         elif statistics_page == 1:
-            display.text("Bohnenstatistik", 10, 2)
+            display.text("Getraenke", 10, 2)
         else:
-            display.text("Statistik", 10, 2)
+            display.text("Bohnen", 10, 2)
 
         # Startdatum rechts im Titel anzeigen
         start_date_text = get_statistics_start_date_text()
@@ -3631,7 +3765,35 @@ def update_display(full_update=False):
         display.set_pen(0)
 
         if statistics_page == 0:
-            # Seite 0: Gesamtstatistik mit schönem Layout
+            # Seite 0: Wochentage
+            cache = get_log_cache()
+            bars = [0] * 7
+            counts = [0] * 7
+            for date_str, espresso, cappuccino, other_counts in cache["day_entries"]:
+                ord_value = date_to_ordinal(date_str)
+                if ord_value is not None:
+                    weekday = weekday_of_date(date_str)
+                    bars[weekday] += int(espresso) + int(cappuccino) + sum(other_counts)
+                    counts[weekday] += 1
+            for i in range(7):
+                if counts[i] > 0:
+                    bars[i] = bars[i] / counts[i]
+
+            day_names = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+            max_value = max(bars) if bars else 0
+            if max_value <= 0:
+                display.text("Keine Daten", 8, 35, scale=2)
+            else:
+                for i, value in enumerate(bars):
+                    height = int(44 * value / max_value)
+                    if value == 0:
+                        height = 2
+                    x = 8 + i * 40
+                    display.rectangle(x, 100 - height, 24, height)
+                    display.text(day_names[i], x + 4, 104, scale=1)
+
+        elif statistics_page == 1:
+            # Seite 1: Gesamtstatistik mit Getränken
             total_espresso, total_cappuccino, total_other, first_date = calculate_total_statistics_and_first_date()
             # Tagesschnitt berechnen
             cache = get_log_cache()
@@ -3687,8 +3849,8 @@ def update_display(full_update=False):
             else:
                 display.text("Keine Daten verfügbar", 10, y_pos, scale=1)
 
-        elif statistics_page == 1:
-            # Seite 1: Bohnenstatistik
+        elif statistics_page == 2:
+            # Seite 2: Bohnenstatistik
             bean_pack_size = bean_pack_sizes[bean_pack_size_index]
             cache = get_log_cache()
             log_days = len(cache["day_entries"])
@@ -4054,6 +4216,7 @@ def button_pressed(pin):
     mark_ui_dirty()
     button_name = {BUTTON_A: "A", BUTTON_B: "B", BUTTON_C: "C", BUTTON_UP: "UP", BUTTON_DOWN: "DOWN"}.get(pin, "Unknown")
     debug(f"Button pressed: {button_name}, last interaction time updated")
+    pulse_led_ack(30)
 
     # Notification-System (muss ganz am Anfang stehen)
     if notification_active:
@@ -4724,6 +4887,8 @@ while True:
                 break
         else:
             last_button_press_time[btn] = 0
+
+    update_notification_led_pattern()
 
     # beanAI und andere aktive Ansichten pausieren den Sleep-Timer.
     if view_statistics_active or view_achievements_active or view_beanai_active:

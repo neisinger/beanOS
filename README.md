@@ -8,7 +8,7 @@
 ██████╔╝███████╗██║  ██║██║ ╚████║╚██████╔╝███████║
 ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
 
-        CONSUMPTION OS // BADGER2040 // NODE 03.1.1
+        CONSUMPTION OS // BADGER2040 // NODE 04.0.0
 ```
 
 **Lokales Kaffee-Tracking. Wartungssignale. Mustererkennung.**
@@ -230,11 +230,11 @@ Neue oder unvollständige Packungen werden als offene Prognose gekennzeichnet.
 
 ## ◈ beanAI
 
-> `LOCAL PREDICTION CORE v3.1.1 / NO CLOUD / NO TELEMETRY / LEARN & PERSIST`
+> `LOCAL PREDICTION CORE v4.0.0 / NO CLOUD / NO TELEMETRY / LEARN & PERSIST`
 
 beanAI ist ein lokal lernendes Mehrmodell auf dem Badger2040. Es trainiert Ridge-Regression direkt auf dem Gerät und speichert Gewichte persistent in `brain.json`.
 
-### Lernmodelle (v3.1.1)
+### Lernmodelle (v4.0.0)
 
 #### Stage 1: Base Forecast
 Basis-Vorhersage mittels Wochentagsmuster (7-Tage-Profil):
@@ -242,7 +242,7 @@ Basis-Vorhersage mittels Wochentagsmuster (7-Tage-Profil):
 - Fallback wenn noch nicht genug Daten
 - Gewichte: Espresso 8g, Cappuccino 16g, Andere 10g
 
-#### Stage 2: Ridge Regression (v3.1.1)
+#### Stage 2: Ridge Regression (v4.0.0)
 Automatisches Lernen von Trinkmustern:
 
 | SIGNAL | ERKLÄRUNG |
@@ -275,7 +275,7 @@ Einfache Schätzung           (Standard für neue Geräte)
 Zu wenig Daten               (weder Ridge noch Basis verfügbar)
 ```
 
-#### Stage 3: Packungsdauer-Prognose (v3.1.1)
+#### Stage 3: Packungsdauer-Prognose (v4.0.0)
 Vorhersage der Bohnenpackungs-Restdauer mit automatischer Kalibrierung:
 
 - **k-Faktor**: Median der letzten 3–5 gültigen Packungen (0,5–2,0 begrenzt)
@@ -284,7 +284,7 @@ Vorhersage der Bohnenpackungs-Restdauer mit automatischer Kalibrierung:
 - **Backtest**: 50% und 75% Packungsdauer mit damaligen Daten
 - **Kalibrierungsstatus**: "Lokal kalibriert" nur mit ≥3 Packungen UND ≥10% MAE-Verbesserung
 
-### Brain Persistence (v3.1.1)
+### Brain Persistence (v4.0.0)
 
 Trainierte Gewichte werden persistent gespeichert:
 
@@ -308,7 +308,7 @@ Trainierte Gewichte werden persistent gespeichert:
 
 Die Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen ab der nächsten Berechnung.
 
-### Vorhersageausgabe (v3.1.1)
+### Vorhersageausgabe (v4.0.0)
 
 **Seite 1–2: Getränke & Bohnen**
 - Verbrauch (heute + abgeschlossene Tage)
@@ -333,7 +333,7 @@ MODELL: Ridge (23/42)
 MAE: 1,2 Tage (18 Vergleichstage)
 ```
 
-### Datenbasis (v3.1.1)
+### Datenbasis (v4.0.0)
 
 Konkrete Metriken statt abstrakter Level:
 
@@ -355,9 +355,23 @@ Brain: brain.json vorhanden, 48 Beispiele
 | `current_counts.txt` | laufende Tageszähler |
 | `achievements.json` | freigeschaltete Achievements |
 | `maintenance_status.json` | Wartungsstände und Grenzen |
+| `maintenance_config.json` | optionale PC-Konfiguration (z. B. Nap-Screen an/aus) |
 | `brain.json` | **[v3.0+]** Trainierte Ridge-Regressionsgewichte inkl. Saison-Signalen |
 
-### Brain.json (v3.1.1)
+### Nap-Screen per Konfiguration steuern
+
+In `maintenance_config.json` kann die Nap-Screen-Anzeige per Top-Level-Feld (zusätzlich zu `tasks`) ein- oder ausgeschaltet werden:
+
+```json
+{
+  "nap_screen_enabled": true
+}
+```
+
+- `true` = Nap-Screen wird angezeigt
+- `false` = Nap-Screen wird beim Sleep übersprungen
+
+### Brain.json (v4.0.0)
 
 Die `brain.json` Datei speichert trainierte Machine-Learning-Gewichte persistent:
 
@@ -590,6 +604,6 @@ LEARN THE SIGNAL
 MAINTAIN THE MACHINE
 ```
 
-**END OF FIELD MANUAL // beanOS NODE 03.1.1**
+**END OF FIELD MANUAL // beanOS NODE 04.0.0**
 
 </div>
