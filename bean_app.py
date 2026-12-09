@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.0.1
+Version: 4.0.2
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -576,7 +576,7 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.0.1"
+version = "4.0.2"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
@@ -2079,6 +2079,8 @@ RIDGE_LAMBDA = 1.0
 RIDGE_HISTORY_DAYS = 365
 RIDGE_MIN_EXAMPLES = 14
 RIDGE_EXPERIMENTAL_THRESHOLD = 42
+RIDGE_MIN_EARLY_BACKTESTS = 3
+RIDGE_MIN_BACKTESTS = 14
 
 
 def drink_features(target_ord, values):
@@ -2208,6 +2210,41 @@ def ridge_model_is_better(base_mae, model_mae):
     )
 
 
+def ridge_backtest(values, target_ord, required_count):
+    first_test = target_ord - 28
+    last_test = target_ord - required_count
+    for test_start in range(first_test, last_test + 1):
+        test_weights, training_count = ridge_solve(values, test_start - 2)
+        if test_weights is None:
+            continue
+
+        model_mae_sum = 0
+        base_mae_sum = 0
+        common_count = 0
+        for test_ord in range(test_start, target_ord):
+            actual = values.get(test_ord)
+            if actual is None:
+                continue
+            base = base_drink_prediction(test_ord, values)
+            model = ridge_prediction(test_weights, test_ord, values, base)
+            if base is None or model is None:
+                continue
+            base_mae_sum += abs(base - actual)
+            model_mae_sum += abs(model - actual)
+            common_count += 1
+
+        if common_count >= required_count:
+            return (
+                test_weights,
+                training_count,
+                base_mae_sum / common_count,
+                model_mae_sum / common_count,
+                common_count,
+            )
+
+    return None, 0, None, None, 0
+
+
 def save_brain_weights(weights, training_count, timestamp):
     """
     Save trained Ridge weights to brain.json for persistence across reboots.
@@ -2297,32 +2334,23 @@ def get_learning_status(cache):
 
     base_mae = mae_sum / backtest_count if backtest_count else None
 
-    test_start = target_ord - 28
-    test_weights, test_training_count = ridge_solve(values, test_start - 2)
+    full_weights, full_training_count = ridge_solve(values, target_ord - 1)
+    required_backtests = (
+        RIDGE_MIN_BACKTESTS
+        if full_training_count >= RIDGE_EXPERIMENTAL_THRESHOLD
+        else RIDGE_MIN_EARLY_BACKTESTS
+    )
+    test_weights, test_training_count, common_base_mae, model_mae, ridge_common_count = ridge_backtest(
+        values, target_ord, required_backtests
+    )
+    if common_base_mae is not None:
+        base_mae = common_base_mae
+        backtest_count = ridge_common_count
 
-    ridge_mae_sum = 0
-    ridge_common_count = 0
-    if test_weights is not None:
-        for test_ord in range(test_start, target_ord):
-            actual = values.get(test_ord)
-            if actual is None:
-                continue
-            base = base_drink_prediction(test_ord, values)
-            model = ridge_prediction(test_weights, test_ord, values, base)
-            if base is None or model is None:
-                continue
-            ridge_mae_sum += abs(model - actual)
-            ridge_common_count += 1
-
-    model_mae = ridge_mae_sum / ridge_common_count if ridge_common_count else None
-
-    full_weights = None
-    full_training_count = 0
     model_released = False
     model_available = False
     model_is_better = ridge_model_is_better(base_mae, model_mae)
-    if test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= RIDGE_MIN_EXAMPLES and model_is_better:
-        full_weights, full_training_count = ridge_solve(values, target_ord - 1)
+    if test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= required_backtests and model_is_better:
         if full_weights is not None and full_training_count >= RIDGE_MIN_EXAMPLES:
             model_released = True
             model_available = True
@@ -2332,7 +2360,7 @@ def get_learning_status(cache):
     # If model not released now, use saved weights only while backtests still prove they are better
     if not model_released:
         saved_weights, saved_count, saved_timestamp = load_brain_weights()
-        if saved_weights is not None and test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= RIDGE_MIN_EXAMPLES and model_is_better:
+        if full_weights is None and saved_weights is not None and test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= required_backtests and model_is_better:
             # Use saved weights for prediction
             full_weights = saved_weights
             full_training_count = saved_count
@@ -2340,7 +2368,7 @@ def get_learning_status(cache):
 
     # Determine status and method
     base_prediction = base_drink_prediction(target_ord + 1, values)
-    model_prediction = ridge_prediction(test_weights, target_ord + 1, values, base_prediction) if test_weights is not None else None
+    model_prediction = ridge_prediction(full_weights, target_ord + 1, values, base_prediction) if full_weights is not None else None
     prediction = None
     method = None
     unmet_condition = None
@@ -2364,8 +2392,8 @@ def get_learning_status(cache):
             # Determine which condition failed for model release
             if test_training_count < RIDGE_MIN_EXAMPLES:
                 unmet_condition = "test_training_count < " + str(RIDGE_MIN_EXAMPLES)
-            elif ridge_common_count < RIDGE_MIN_EXAMPLES:
-                unmet_condition = "ridge_common_count < " + str(RIDGE_MIN_EXAMPLES)
+            elif ridge_common_count < required_backtests:
+                unmet_condition = "ridge_common_count < " + str(required_backtests)
             elif base_mae is None or base_mae <= 0:
                 unmet_condition = "base_mae invalid"
             elif model_mae is None:
@@ -2432,7 +2460,7 @@ def get_learning_status(cache):
         model_status = "Modell: " + str(full_training_count) + "/" + str(42) + " Beispiele"
     elif model_available:
         model_status = "Experimentell: " + str(full_training_count) + "/42 Beispiele"
-    elif test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= RIDGE_MIN_EXAMPLES and base_mae is not None and base_mae > 0 and model_mae is not None:
+    elif test_training_count >= RIDGE_MIN_EXAMPLES and ridge_common_count >= required_backtests and base_mae is not None and base_mae > 0 and model_mae is not None:
         # Model almost released, show why not
         if model_mae >= base_mae:
             model_status = "Modell nicht besser als Basis"
@@ -2440,8 +2468,8 @@ def get_learning_status(cache):
             model_status = "Modell: " + str(full_training_count) + "/14 Beispiele"
     elif test_training_count < RIDGE_MIN_EXAMPLES:
         model_status = "Modell: " + str(test_training_count) + "/14 Beispiele"
-    elif ridge_common_count < RIDGE_MIN_EXAMPLES:
-        model_status = "Modell: " + str(ridge_common_count) + "/14 Testtage"
+    elif ridge_common_count < required_backtests:
+        model_status = "Modell: " + str(ridge_common_count) + "/" + str(required_backtests) + " Testtage"
     elif base_mae is None or base_mae <= 0:
         model_status = "Modell: Basis-MAE ungültig"
     elif model_mae is None:
@@ -3154,7 +3182,11 @@ def draw_beanai_view():
         display.text(tomorrow_weekday + " " + tomorrow_short + "  n=" + str(tracked_days) + " BT=" + str(backtest_count), 8, 48, scale=1)
 
         model_active = method.startswith("Modell")
-        experimental_model = "experimentell" in method
+        ridge_examples = count_ridge_examples(values, cache["today_ordinal"] - 1)
+        experimental_model = (
+            model_prediction is not None
+            and ridge_examples < RIDGE_EXPERIMENTAL_THRESHOLD
+        )
         model_wins = (
             model_mae is not None
             and base_mae is not None
@@ -4662,6 +4694,18 @@ def test_ridge_training_with_synthetic_data():
             debug("TEST FAILED: Experimental Ridge did not train with 14+ examples")
             return False
         debug("TEST: Experimental Ridge training succeeded with " + str(early_count) + " examples")
+
+        twenty_seven_day_data = {}
+        for day_offset in range(27):
+            tracked_ord = base_ord + day_offset
+            twenty_seven_day_data[tracked_ord] = early_pattern[day_offset % 7]
+        early_test_weights, early_test_training, early_base_mae, early_model_mae, early_comparisons = ridge_backtest(
+            twenty_seven_day_data, base_ord + 27, RIDGE_MIN_EARLY_BACKTESTS
+        )
+        if early_test_weights is None or early_test_training < RIDGE_MIN_EXAMPLES or early_comparisons < RIDGE_MIN_EARLY_BACKTESTS:
+            debug("TEST FAILED: 27-day history did not produce an early model comparison")
+            return False
+        debug("TEST: 27-day history produced " + str(early_comparisons) + " comparisons")
         
         # Test 2: Same data produces same weights
         weights2, count2 = ridge_solve(synthetic_data, end_ord)
