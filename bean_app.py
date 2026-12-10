@@ -2035,9 +2035,6 @@ def nap():
 
     time.sleep(1)
 
-    debug("System entering nap - blinking BEAN in Morse")
-    blink_morse_text("BEAN")
-
     did_learn = learn_once_per_day()
     if NAP_SCREEN_ENABLED:
         draw_sleep_screen()
@@ -2803,9 +2800,17 @@ def learn_once_per_day():
 
     try:
         try:
-            draw_learning_screen()
+            learning_screen_drawn = draw_learning_screen()
         except Exception as e:
             debug("learning screen draw failed: " + str(e))
+            learning_screen_drawn = False
+
+        if learning_screen_drawn:
+            debug("Learning screen active - blinking BEAN in Morse")
+            try:
+                blink_morse_text("BEAN")
+            except Exception as e:
+                debug("BEAN Morse output failed: " + str(e))
 
         mem_before = mem_free_bytes()
         debug("learn_once_per_day gc.mem_free before: " + str(mem_before))
