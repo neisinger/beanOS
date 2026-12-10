@@ -610,14 +610,25 @@ NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
 LEARNING_SCREEN_TEXT_ENABLED = False
 DEBUG_LOG_FILE = "beanos_debug.log"
 
-def debug(msg):
+def debug_print(*args, sep=" ", end="\n"):
+    try:
+        text = sep.join(str(arg) for arg in args)
+    except Exception:
+        text = str(args)
+    print(text, end=end)
     if DEBUG:
-        print(msg)
         try:
             with open(DEBUG_LOG_FILE, "a") as log_file:
-                log_file.write(str(msg) + "\n")
+                log_file.write(text)
+                if end:
+                    log_file.write(end)
         except Exception:
             pass
+
+
+def debug(msg):
+    if DEBUG:
+        debug_print(msg)
 
 
 def ticks_ms_now():
@@ -653,11 +664,11 @@ def load_runtime_config():
         with open(config_path, 'r') as config_file:
             config = json.load(config_file)
     except Exception as error:
-        print("Fehler beim Laden von maintenance_config.json: " + str(error))
+        debug_print("Fehler beim Laden von maintenance_config.json: " + str(error))
         return
 
     if not isinstance(config, dict):
-        print("Ungültige maintenance_config.json: JSON-Objekt erwartet")
+        debug_print("Ungültige maintenance_config.json: JSON-Objekt erwartet")
         return
 
     if "nap_screen_enabled" in config:
@@ -665,21 +676,21 @@ def load_runtime_config():
         if isinstance(config_value, bool):
             NAP_SCREEN_ENABLED = config_value
         else:
-            print("Ungültiger Wert für nap_screen_enabled: true/false erwartet")
+            debug_print("Ungültiger Wert für nap_screen_enabled: true/false erwartet")
 
     if "debug_enabled" in config:
         config_value = config["debug_enabled"]
         if isinstance(config_value, bool):
             DEBUG = config_value
         else:
-            print("Ungültiger Wert für debug_enabled: true/false erwartet")
+            debug_print("Ungültiger Wert für debug_enabled: true/false erwartet")
 
     if "sleep_timeout_seconds" in config:
         config_value = config["sleep_timeout_seconds"]
         if isinstance(config_value, int) and config_value >= 5:
             SLEEP_TIMEOUT_SECONDS = config_value
         else:
-            print("Ungültiger Wert für sleep_timeout_seconds: Ganzzahl >= 5 erwartet")
+            debug_print("Ungültiger Wert für sleep_timeout_seconds: Ganzzahl >= 5 erwartet")
 
     debug("debug log enabled")
 
@@ -896,7 +907,7 @@ def load_maintenance_status():
             with open(maintenance_status_file, 'r') as f:
                 return json.load(f)
         except Exception as e:
-            print(f"Fehler beim Laden von maintenance_status.json: {e}")
+            debug_print(f"Fehler beim Laden von maintenance_status.json: {e}")
             show_error(f"Fehler in maintenance_status.json: {e}")
             return {}
     return {}
@@ -1243,7 +1254,7 @@ def load_achievements():
             with open(achievements_file, 'r') as f:
                 return json.load(f)
         except Exception as e:
-            print(f"Fehler beim Laden von achievements.json: {e}")
+            debug_print(f"Fehler beim Laden von achievements.json: {e}")
             return {}
     return {}
 
@@ -1255,7 +1266,7 @@ def save_achievements(achievements):
         achievements_write_counter += 1
         mark_ui_dirty()
     except Exception as e:
-        print(f"Fehler beim Speichern von achievements.json: {e}")
+        debug_print(f"Fehler beim Speichern von achievements.json: {e}")
 
 def get_achievement_definitions():
     return {
@@ -1560,8 +1571,8 @@ def debug_display_content():
     """Debug-Funktion: Gibt den aktuellen Bildschirminhalt in der Konsole aus"""
     if not DEBUG:
         return
-    print("=== DISPLAY DEBUG ===")
-    print("Achievement Screen Content:")
+    debug_print("=== DISPLAY DEBUG ===")
+    debug_print("Achievement Screen Content:")
 
     achievements = load_achievements()
     definitions = get_achievement_definitions()
@@ -1578,7 +1589,7 @@ def debug_display_content():
             categories[category].append((key, date, achievement))
 
     if not categories:
-        print("  Noch keine Achievements erreicht!")
+        debug_print("  Noch keine Achievements erreicht!")
         return
 
     # Sortiere und erstelle Display-Liste
@@ -1594,8 +1605,8 @@ def debug_display_content():
         for key, date, achievement in items:
             display_items.append(("achievement", key, date, achievement))
 
-    print(f"Total display items: {len(display_items)}")
-    print(f"Current selection: {achievement_selected}")
+    debug_print(f"Total display items: {len(display_items)}")
+    debug_print(f"Current selection: {achievement_selected}")
 
     # Zeige alle Items wie sie dargestellt werden
     for i, item in enumerate(display_items):
@@ -1603,31 +1614,31 @@ def debug_display_content():
 
         if item[0] == "category":
             category_name = item[1]
-            print(f"[{i:2d}] {prefix}=== {category_name} ===")
+            debug_print(f"[{i:2d}] {prefix}=== {category_name} ===")
         else:
             key, date, achievement = item[1], item[2], item[3]
             if date:
                 name_text = f"{prefix}[{achievement['icon']}] {achievement['name']}"
-                print(f"[{i:2d}] {name_text} | {date}")
+                debug_print(f"[{i:2d}] {name_text} | {date}")
             else:
                 name_text = f"{prefix}[ ] {achievement['name']}"
-                print(f"[{i:2d}] {name_text} | Nicht erreicht")
-            print(f"     Desc: {achievement['desc']}")
+                debug_print(f"[{i:2d}] {name_text} | Nicht erreicht")
+            debug_print(f"     Desc: {achievement['desc']}")
 
             # Progress bar info für Streaks
             if key in ["streak_7", "streak_30"] and not date:
                 current_streak = calculate_coffee_streak()
                 max_streak = 7 if key == "streak_7" else 30
-                print(f"     Progress: {current_streak}/{max_streak}")
+                debug_print(f"     Progress: {current_streak}/{max_streak}")
 
-    print("=== END DEBUG ===")
+    debug_print("=== END DEBUG ===")
 
 def parse_date(date_str):
     try:
         day, month, year = map(int, date_str.split('.'))
         return time.mktime((year, month, day, 0, 0, 0, 0, 0, -1))
     except ValueError as e:
-        print(f"Fehler beim Parsen des Datums: {e}")
+        debug_print(f"Fehler beim Parsen des Datums: {e}")
         return None
 
 def get_from_file(file, default, parser=lambda x: x):
@@ -1901,7 +1912,7 @@ def draw_sleep_screen():
                 sleep_bg_drawn = True
                 break
     if not sleep_bg_drawn:
-        print("Sleep-Hintergrund konnte nicht geladen werden")
+        debug_print("Sleep-Hintergrund konnte nicht geladen werden")
         display.set_pen(0)
         sleep_text = "beanOS schläft"
         display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
@@ -5178,8 +5189,6 @@ def test_ridge_training_with_synthetic_data():
     
     except Exception as e:
         debug("TEST FAILED with exception: " + str(e))
-        import traceback
-        traceback.print_exc()
         return False
 
 def test_stage3_pack_simulation():
@@ -5290,8 +5299,6 @@ def test_stage3_pack_simulation():
     
     except Exception as e:
         debug("TEST FAILED with exception: " + str(e))
-        import traceback
-        traceback.print_exc()
         return False
 
 test_ridge_training_with_synthetic_data()
@@ -5299,7 +5306,7 @@ test_stage3_pack_simulation()
 gc.collect()
 if DEBUG:
     try:
-        print("Memory free at startup:", gc.mem_free())
+        debug_print("Memory free at startup:", gc.mem_free())
     except Exception:
         pass
 
@@ -5312,7 +5319,7 @@ try:
     update_display(True)
 except MemoryError:
     gc.collect()
-    print("MemoryError in: startup_screen")
+    debug_print("MemoryError in: startup_screen")
     display.set_update_speed(badger2040.UPDATE_NORMAL)
     display.set_pen(15)
     display.clear()
