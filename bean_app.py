@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.1.2
+Version: 4.1.3
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -598,7 +598,7 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.1.2"
+version = "4.1.3"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG_DEFAULT = False
@@ -1925,35 +1925,32 @@ def draw_learning_screen():
             display.set_pen(15)
             display.clear()
 
-        display.set_pen(0)
-        display.rectangle(0, 0, WIDTH, 20)
-        display.set_pen(15)
-        display.text("beanOS", 10, 2)
-        date_str = format_date(time.localtime(current_date))
-        date_x = WIDTH - display.measure_text(date_str, 1) - 49
-        display.text(date_str, date_x, 2)
+    display.set_pen(0)
+    display.rectangle(0, 0, WIDTH, 20)
+    display.set_pen(15)
+    display.text("beanOS", 10, 2)
+    date_str = format_date(time.localtime(current_date))
+    date_x = WIDTH - display.measure_text(date_str, 1) - 49
+    display.text(date_str, date_x, 2)
 
-        box_width = 90
-        box_height = 60
-        box_spacing = 8
-        start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
-        box_y = HEIGHT - box_height - 10
+    box_width = 90
+    box_height = 60
+    box_spacing = 8
+    start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
+    box_y = HEIGHT - box_height - 10
+    middle_x = start_x + box_width + box_spacing
 
-        for i in range(3):
-            box_x = start_x + i * (box_width + box_spacing)
-            display.set_pen(0)
-            display.rectangle(box_x, box_y, box_width, box_height)
-            display.set_pen(15)
-            display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
-
-        middle_x = start_x + box_width + box_spacing
-        display.set_pen(0)
-        line_1 = "beanAI lernt"
-        line_2 = "gerade"
-        line_1_x = middle_x + (box_width - display.measure_text(line_1, 1)) // 2
-        line_2_x = middle_x + (box_width - display.measure_text(line_2, 1)) // 2
-        display.text(line_1, line_1_x, box_y + 20, scale=1)
-        display.text(line_2, line_2_x, box_y + 34, scale=1)
+    display.set_pen(0)
+    display.rectangle(middle_x, box_y, box_width, box_height)
+    display.set_pen(15)
+    display.rectangle(middle_x + 1, box_y + 1, box_width - 2, box_height - 2)
+    display.set_pen(0)
+    line_1 = "beanAI lernt"
+    line_2 = "gerade"
+    line_1_x = middle_x + (box_width - display.measure_text(line_1, 1)) // 2
+    line_2_x = middle_x + (box_width - display.measure_text(line_2, 1)) // 2
+    display.text(line_1, line_1_x, box_y + 20, scale=1)
+    display.text(line_2, line_2_x, box_y + 34, scale=1)
 
     if LEARNING_SCREEN_TEXT_ENABLED:
         box_x, box_y = 4, HEIGHT - 34
@@ -1985,8 +1982,6 @@ def nap():
     drink_menu_active = False
     bean_pack_menu_active = False
 
-    draw_sleep_screen()
-
     for i in range(5, 0, -1):
         debug(f"{i}...")
         for _ in range(5):
@@ -2001,13 +1996,12 @@ def nap():
     blink_morse_text("BEAN")
 
     did_learn = learn_once_per_day()
-    if did_learn:
-        if NAP_SCREEN_ENABLED:
-            draw_sleep_screen()
-        else:
-            # Wenn der Nap-Screen deaktiviert ist, stellen wir nach dem Lern-Screen
-            # den Hauptscreen wieder her, damit vor halt() kein Lern-Screen stehen bleibt.
-            update_display(True)
+    if NAP_SCREEN_ENABLED:
+        draw_sleep_screen()
+    elif did_learn:
+        # Wenn der Nap-Screen deaktiviert ist, stellen wir nach dem Lern-Screen
+        # den Hauptscreen wieder her, damit vor halt() kein Lern-Screen stehen bleibt.
+        update_display(True)
 
     debug("System turned off")
     display.halt()

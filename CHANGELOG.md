@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1.3 - 2026-12-10
+
+- Nap-Reihenfolge korrigiert: vor dem Schlafen jetzt `Main -> Learning (falls nötig) -> Nap-Screen`.
+- Learning-Overlay verbessert: obere Leiste wird zuverlässig gezeichnet und der Text `beanAI lernt gerade` sitzt im mittleren (Cappuccino-)Kästchen.
+- `bean_app.mpy` für die neue Screen-Logik neu kompiliert.
+
 ## 4.1.2 - 2026-12-10
 
 - Release-Artefakte auf `.mpy` aktualisiert und neu kompiliert:
