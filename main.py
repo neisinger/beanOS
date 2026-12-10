@@ -56,7 +56,7 @@ try:
         display.text("beanOS", 74, 35, scale=3)
         display.text("beanOS laedt", 96, 78, scale=1)
 
-        version_text = "v4.1.3"
+        version_text = "v5.0.0"
         display.rectangle(218, 104, 78, 24)
         display.set_pen(15)
         display.text(version_text, 296 - display.measure_text(version_text, 1) - 6, 112, scale=1)

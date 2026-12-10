@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.0.0 - 2026-12-10
+
+- Major-Release für den vollständigen Nap-/Learning-Workflow.
+- beanAI lernt höchstens einmal pro Datum im ersten Nap.
+- Learning-Ergebnisse werden in `learning_result.json` persistent gecacht.
+- Jeder Lernlauf wird in `brain_log.csv` protokolliert.
+- Eigenes Learning-Overlay mit Top-Leiste und drei Kästchenrahmen; Center zeigt `beanAI lernt gerade`.
+- BEAN-Morse-Signal läuft ausschließlich während des aktiven Learning-Screens.
+- Nap-Countdown kann per beliebiger Taste abgebrochen werden.
+- Sleep-Timer wird nach dem Wakeup zurückgesetzt.
+- Heutige Zähler werden beim Start aus der Tageslogzeile statt aus veralteten Counter-State-Dateien wiederhergestellt.
+- Debug-Ausgaben werden bei `debug_enabled=true` zusätzlich in `beanos_debug.log` gespeichert.
+- Release-Artefakte auf `.mpy` aktualisiert.
+
 ## 4.1.3 - 2026-12-10
 
 - Nap-Reihenfolge korrigiert: vor dem Schlafen jetzt `Main -> Learning (falls nötig) -> Nap-Screen`.
