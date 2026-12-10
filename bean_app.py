@@ -1945,18 +1945,6 @@ def draw_learning_screen():
         display.rectangle(box_x, box_y, box_width, box_height)
         display.set_pen(15)
         display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
-        if i != 1:
-            display.set_pen(0)
-            count = espresso_count if i == 0 else sum(drink_counts)
-            count_str = str(count)
-            count_width = display.measure_text(count_str, 3)
-            count_x = box_x + (box_width - count_width) // 2
-            display.text(count_str, count_x, box_y + 8, scale=3)
-
-            term = "ESPRESSO" if i == 0 else "ANDERE"
-            label_width = display.measure_text(term, 1)
-            label_x = box_x + (box_width - label_width) // 2
-            display.text(term, label_x, box_y + box_height - 15, scale=1)
 
     middle_x = start_x + box_width + box_spacing
     display.set_pen(0)
