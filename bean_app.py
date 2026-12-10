@@ -1938,12 +1938,15 @@ def draw_learning_screen():
     box_spacing = 8
     start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
     box_y = HEIGHT - box_height - 10
-    middle_x = start_x + box_width + box_spacing
 
-    display.set_pen(0)
-    display.rectangle(middle_x, box_y, box_width, box_height)
-    display.set_pen(15)
-    display.rectangle(middle_x + 1, box_y + 1, box_width - 2, box_height - 2)
+    for i in range(3):
+        box_x = start_x + i * (box_width + box_spacing)
+        display.set_pen(0)
+        display.rectangle(box_x, box_y, box_width, box_height)
+        display.set_pen(15)
+        display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
+
+    middle_x = start_x + box_width + box_spacing
     display.set_pen(0)
     line_1 = "beanAI lernt"
     line_2 = "gerade"
