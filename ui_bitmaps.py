@@ -39,6 +39,10 @@ _MAIN_BITMAP_FILES = (
     "main_296x128.bin",
     "main.bin",
 )
+_LEARNING_BITMAP_FILES = (
+    "learning_296x128.bin",
+    "learning.bin",
+)
 
 
 def _path_exists(path):
@@ -74,6 +78,15 @@ def get_sleep_bitmap_file():
 def get_main_bitmap_file():
     """Return filesystem path for the main screen background."""
     for file_name in _MAIN_BITMAP_FILES:
+        for path in _iter_candidates(file_name):
+            if _path_exists(path):
+                return path
+    return None
+
+
+def get_learning_bitmap_file():
+    """Return filesystem path for the beanAI learning background."""
+    for file_name in _LEARNING_BITMAP_FILES:
         for path in _iter_candidates(file_name):
             if _path_exists(path):
                 return path

@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.0.3
+Version: 4.1.0
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -62,6 +62,14 @@ def get_notification_bitmap_file(notification_type):
 def get_sleep_bitmap_file():
     try:
         from ui_bitmaps import get_sleep_bitmap_file as loader
+        return loader()
+    except Exception:
+        return None
+
+
+def get_learning_bitmap_file():
+    try:
+        from ui_bitmaps import get_learning_bitmap_file as loader
         return loader()
     except Exception:
         return None
@@ -137,6 +145,17 @@ def get_sleep_bitmap_fallback_files():
         "images/pixelart/sleep_296x128.bin",
         "/images/pixelart/sleep.bin",
         "images/pixelart/sleep.bin",
+    )
+
+
+def get_learning_bitmap_fallback_files():
+    return (
+        "/images/learning_296x128.bin",
+        "images/learning_296x128.bin",
+        "/images/learning.bin",
+        "images/learning.bin",
+        "/images/pixelart/learning_296x128.bin",
+        "images/pixelart/learning_296x128.bin",
     )
 
 # Battery monitoring for the Badger2040's VSYS input.
@@ -550,6 +569,9 @@ def draw_bitmap_from_file(x, y, file_path, width, height):
 # Data file names - these files store persistent application data
 log_file, date_file, count_file = "kaffee_log.csv", "current_date.txt", "current_counts.txt"
 brain_file = "brain.json"  # Stores trained Ridge regression weights
+learning_result_file = "learning_result.json"
+brain_log_file = "brain_log.csv"
+BRAIN_LOG_MAX_LINES = 120
 
 # =============================================================================
 # MAINTENANCE CONFIGURATION
@@ -576,17 +598,38 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.0.3"
+version = "4.1.0"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG = False
 SLEEP_TIMEOUT_SECONDS = 20
 NAP_SCREEN_ENABLED_DEFAULT = True
 NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
+LEARNING_SCREEN_TEXT_ENABLED = False
 
 def debug(msg):
     if DEBUG:
         print(msg)
+
+
+def ticks_ms_now():
+    if hasattr(time, "ticks_ms"):
+        return time.ticks_ms()
+    return int(time.time() * 1000)
+
+
+def ticks_diff_ms(new_value, old_value):
+    if hasattr(time, "ticks_diff"):
+        return time.ticks_diff(new_value, old_value)
+    return new_value - old_value
+
+
+def mem_free_bytes():
+    try:
+        return gc.mem_free()
+    except Exception:
+        return None
+
 
 def load_runtime_config():
     global NAP_SCREEN_ENABLED
@@ -1798,6 +1841,121 @@ def save_data(date, espresso, cappuccino, drink_counts):
     invalidate_log_cache()
     debug(f"Data saved: {date}, {espresso}, {cappuccino}, {drink_counts}")
 
+def draw_sleep_screen():
+    if not NAP_SCREEN_ENABLED:
+        debug("Nap-Screen per Konfiguration deaktiviert")
+        return False
+
+    start_ms = ticks_ms_now()
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(15)
+    display.clear()
+    sleep_bg_drawn = False
+    sleep_bg_file = get_sleep_bitmap_file()
+    if sleep_bg_file:
+        sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
+    if not sleep_bg_drawn:
+        for fallback_file in get_sleep_bitmap_fallback_files():
+            if fallback_file == sleep_bg_file:
+                continue
+            if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                sleep_bg_drawn = True
+                break
+    if not sleep_bg_drawn:
+        print("Sleep-Hintergrund konnte nicht geladen werden")
+        display.set_pen(0)
+        sleep_text = "beanOS schläft"
+        display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
+    display.update()
+    refresh_ms = ticks_diff_ms(ticks_ms_now(), start_ms)
+    debug("sleep screen refresh ms: " + str(refresh_ms))
+    time.sleep(1)
+    return True
+
+
+def draw_learning_screen():
+    start_ms = ticks_ms_now()
+    display.set_update_speed(badger2040.UPDATE_NORMAL)
+    display.set_pen(15)
+    display.clear()
+
+    learning_bg_drawn = False
+    learning_bg_file = get_learning_bitmap_file()
+    if learning_bg_file:
+        learning_bg_drawn = draw_bitmap_from_file(0, 0, learning_bg_file, WIDTH, HEIGHT)
+    if not learning_bg_drawn:
+        for fallback_file in get_learning_bitmap_fallback_files():
+            if fallback_file == learning_bg_file:
+                continue
+            if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                learning_bg_drawn = True
+                break
+    if not learning_bg_drawn:
+        main_bg_drawn = False
+        main_bg_file = get_main_bitmap_file()
+        if main_bg_file:
+            main_bg_drawn = draw_bitmap_from_file(0, 0, main_bg_file, WIDTH, HEIGHT)
+        if not main_bg_drawn:
+            for fallback_file in get_main_bitmap_fallback_files():
+                if fallback_file == main_bg_file:
+                    continue
+                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
+                    main_bg_drawn = True
+                    break
+
+        if not main_bg_drawn:
+            display.set_pen(15)
+            display.clear()
+
+        display.set_pen(0)
+        display.rectangle(0, 0, WIDTH, 20)
+        display.set_pen(15)
+        display.text("beanOS", 10, 2)
+        date_str = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_str, 1) - 49
+        display.text(date_str, date_x, 2)
+
+        box_width = 90
+        box_height = 60
+        box_spacing = 8
+        start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
+        box_y = HEIGHT - box_height - 10
+
+        for i in range(3):
+            box_x = start_x + i * (box_width + box_spacing)
+            display.set_pen(0)
+            display.rectangle(box_x, box_y, box_width, box_height)
+            display.set_pen(15)
+            display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
+
+        middle_x = start_x + box_width + box_spacing
+        display.set_pen(0)
+        line_1 = "beanAI lernt"
+        line_2 = "gerade"
+        line_1_x = middle_x + (box_width - display.measure_text(line_1, 1)) // 2
+        line_2_x = middle_x + (box_width - display.measure_text(line_2, 1)) // 2
+        display.text(line_1, line_1_x, box_y + 20, scale=1)
+        display.text(line_2, line_2_x, box_y + 34, scale=1)
+
+    if LEARNING_SCREEN_TEXT_ENABLED:
+        box_x, box_y = 4, HEIGHT - 34
+        box_w, box_h = WIDTH - 8, 30
+        display.set_pen(0)
+        display.rectangle(box_x, box_y, box_w, box_h)
+        display.set_pen(15)
+        display.rectangle(box_x + 1, box_y + 1, box_w - 2, box_h - 2)
+        display.set_pen(0)
+        hint = "Lerne Kaffee-Muster"
+        hint_x = box_x + (box_w - display.measure_text(hint, 1)) // 2
+        display.text(hint, hint_x, box_y + 10, scale=1)
+
+    display.update()
+    refresh_ms = ticks_diff_ms(ticks_ms_now(), start_ms)
+    debug("learning screen refresh ms: " + str(refresh_ms))
+    time.sleep(1)
+    return True
+
+
 def nap():
     global menu_active, view_statistics_active, change_date_active, view_info_active, drink_menu_active, bean_pack_menu_active
     debug("System will turn off in 5 seconds...")
@@ -1809,32 +1967,7 @@ def nap():
     drink_menu_active = False
     bean_pack_menu_active = False
 
-    if NAP_SCREEN_ENABLED:
-        # Sleep-Screen sofort zeichnen, wenn der normale Hauptscreen ausgeblendet wird.
-        # UPDATE_NORMAL liefert hier einen volleren E-Ink-Refresh als UPDATE_FAST.
-        display.set_update_speed(badger2040.UPDATE_NORMAL)
-        display.set_pen(15)
-        display.clear()
-        sleep_bg_drawn = False
-        sleep_bg_file = get_sleep_bitmap_file()
-        if sleep_bg_file:
-            sleep_bg_drawn = draw_bitmap_from_file(0, 0, sleep_bg_file, WIDTH, HEIGHT)
-        if not sleep_bg_drawn:
-            for fallback_file in get_sleep_bitmap_fallback_files():
-                if fallback_file == sleep_bg_file:
-                    continue
-                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
-                    sleep_bg_drawn = True
-                    break
-        if not sleep_bg_drawn:
-            print("Sleep-Hintergrund konnte nicht geladen werden")
-            display.set_pen(0)
-            sleep_text = "beanOS schläft"
-            display.text(sleep_text, (WIDTH - display.measure_text(sleep_text, 2)) // 2, 52, scale=2)
-        display.update()
-        time.sleep(1)
-    else:
-        debug("Nap-Screen per Konfiguration deaktiviert")
+    draw_sleep_screen()
 
     for i in range(5, 0, -1):
         debug(f"{i}...")
@@ -1848,6 +1981,15 @@ def nap():
 
     debug("System entering nap - blinking BEAN in Morse")
     blink_morse_text("BEAN")
+
+    did_learn = learn_once_per_day()
+    if did_learn:
+        if NAP_SCREEN_ENABLED:
+            draw_sleep_screen()
+        else:
+            # Wenn der Nap-Screen deaktiviert ist, stellen wir nach dem Lern-Screen
+            # den Hauptscreen wieder her, damit vor halt() kein Lern-Screen stehen bleibt.
+            update_display(True)
 
     debug("System turned off")
     display.halt()
@@ -2481,17 +2623,187 @@ def get_learning_status(cache):
     return score, label, detail, prediction, base_mae, model_mae, backtest_count, target_weekday, method, model_status, base_prediction, model_prediction
 
 
+def load_learning_result():
+    if not file_exists(learning_result_file):
+        return None
+
+    today = format_date(time.localtime(current_date))
+    try:
+        with open(learning_result_file, "r") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return None
+        learned_for = data.get("learned_for")
+        result = data.get("result")
+        if learned_for != today or not isinstance(result, list):
+            return None
+        return tuple(result)
+    except Exception as e:
+        debug("learning_result load failed: " + str(e))
+        return None
+
+
+def save_learning_result(result):
+    day = format_date(time.localtime(current_date))
+    try:
+        payload = {
+            "learned_for": day,
+            "result": list(result),
+        }
+        return safe_write_file(learning_result_file, json.dumps(payload))
+    except Exception as e:
+        debug("learning_result save failed: " + str(e))
+        return False
+
+
+def invalidate_learning_result():
+    global learning_status_cache_key, learning_status_cache_value
+    learning_status_cache_key = None
+    learning_status_cache_value = None
+    if file_exists(learning_result_file, restore_backup=False):
+        try:
+            uos.remove(learning_result_file)
+        except Exception as e:
+            debug("learning_result invalidate failed: " + str(e))
+    invalidate_fs_cache()
+
+
+def trim_brain_log():
+    if not file_exists(brain_log_file, restore_backup=False):
+        return
+    try:
+        if uos.stat(brain_log_file)[6] < 20000:
+            return
+        with open(brain_log_file, "r") as f:
+            lines = f.readlines()
+        safe_write_file(brain_log_file, "".join(lines[-BRAIN_LOG_MAX_LINES:]))
+    except Exception as e:
+        debug("brain log trim failed: " + str(e))
+
+
+def append_brain_log(day, n, base_mae, model_mae, released, weights):
+    try:
+        w = ";".join(str(round(x, 4)) for x in weights) if weights else ""
+        line = "{},{},{},{},{},{}\n".format(
+            day,
+            n,
+            "" if base_mae is None else round(base_mae, 2),
+            "" if model_mae is None else round(model_mae, 2),
+            1 if released else 0,
+            w,
+        )
+
+        replaced = False
+        if file_exists(brain_log_file, restore_backup=False):
+            rows = []
+            with open(brain_log_file, "r") as f:
+                for existing in f:
+                    if existing.startswith(day + ","):
+                        if not replaced:
+                            rows.append(line)
+                            replaced = True
+                        continue
+                    rows.append(existing)
+            if replaced:
+                safe_write_file(brain_log_file, "".join(rows))
+            else:
+                with open(brain_log_file, "a") as f:
+                    f.write(line)
+        else:
+            with open(brain_log_file, "a") as f:
+                f.write(line)
+
+        trim_brain_log()
+    except Exception as e:
+        debug("brain log failed: " + str(e))
+
+
+def read_brain_log(limit=10):
+    rows = []
+    if not file_exists(brain_log_file, restore_backup=False):
+        return rows
+    try:
+        with open(brain_log_file, "r") as f:
+            for line in f:
+                rows.append(line.strip().split(","))
+                if len(rows) > limit:
+                    rows.pop(0)
+    except Exception as e:
+        debug("brain log read failed: " + str(e))
+    return rows
+
+
+def learn_once_per_day():
+    # Dateibasierte Sperre: Nach display.halt() kann das Wakeup-Verhalten je nach
+    # Gerät/Firmware variieren, daher darf der Tagesstatus nicht nur im RAM liegen.
+    if load_learning_result() is not None:
+        return False
+
+    try:
+        try:
+            draw_learning_screen()
+        except Exception as e:
+            debug("learning screen draw failed: " + str(e))
+
+        mem_before = mem_free_bytes()
+        debug("learn_once_per_day gc.mem_free before: " + str(mem_before))
+        gc.collect()
+        cache = build_statistics_cache()
+
+        learn_start_ms = ticks_ms_now()
+        led.value(1)
+        try:
+            result = get_learning_status(cache)
+        finally:
+            led.value(0)
+        learn_runtime_ms = ticks_diff_ms(ticks_ms_now(), learn_start_ms)
+        mem_after = mem_free_bytes()
+        debug("learn_once_per_day runtime ms: " + str(learn_runtime_ms))
+        debug("learn_once_per_day gc.mem_free after: " + str(mem_after))
+
+        if not save_learning_result(result):
+            debug("learn_once_per_day: save_learning_result failed")
+
+        day = format_date(time.localtime(current_date))
+        released = str(result[8]).startswith("Modell")
+        weights = []
+        if released:
+            loaded_weights, _, _ = load_brain_weights()
+            if loaded_weights is not None:
+                weights = loaded_weights
+        append_brain_log(day, result[6], result[4], result[5], released, weights)
+        return True
+    except Exception as e:
+        debug("learn_once_per_day failed: " + str(e))
+        return False
+
+
 def get_learning_status_cached(cache):
     global learning_status_cache_key, learning_status_cache_value
-    cache_key = (log_write_counter, current_date)
+    cache_key = current_date
     if learning_status_cache_key == cache_key and learning_status_cache_value is not None:
         return learning_status_cache_value
 
+    file_result = load_learning_result()
+    if file_result is not None:
+        learning_status_cache_key = cache_key
+        learning_status_cache_value = file_result
+        return file_result
+
+    learn_start_ms = ticks_ms_now()
+    mem_before = mem_free_bytes()
+    debug("get_learning_status_cached gc.mem_free before: " + str(mem_before))
     led.value(1)
     try:
         result = get_learning_status(cache)
     finally:
         led.value(0)
+    learn_runtime_ms = ticks_diff_ms(ticks_ms_now(), learn_start_ms)
+    mem_after = mem_free_bytes()
+    debug("get_learning_status_cached runtime ms: " + str(learn_runtime_ms))
+    debug("get_learning_status_cached gc.mem_free after: " + str(mem_after))
+    if not save_learning_result(result):
+        debug("get_learning_status_cached: save_learning_result failed")
 
     learning_status_cache_key = cache_key
     learning_status_cache_value = result
@@ -2860,7 +3172,7 @@ def simulate_pack(cache, espresso_count, cappuccino_count, drink_counts):
     if mix_drinks <= 0:
         mix_weighted, mix_drinks = mix_for_last_28_days(today_ord, espresso_count, cappuccino_count, drink_counts)
 
-    prediction_result = get_learning_status(cache)
+    prediction_result = get_learning_status_cached(cache)
     tomorrow_prediction = prediction_result[3]  # Index 3: prediction
 
     values = load_drink_history(cache)
@@ -4283,6 +4595,7 @@ def button_pressed(pin):
         if display.pressed(BUTTON_A):
             current_date = temp_date
             update_file(date_file, format_date(time.localtime(current_date)))
+            invalidate_learning_result()
             change_date_active, menu_active = False, False
         elif display.pressed(BUTTON_C):
             temp_date, change_date_active = current_date, False
@@ -4583,6 +4896,7 @@ def button_pressed(pin):
                 beanai_page = 0
             elif current_menu_option == 3:
                 clear_today_log_entries(log_file, format_date(time.localtime(current_date)))
+                invalidate_learning_result()
                 espresso_count, cappuccino_count = 0, 0
                 menu_active = False  # Schließe Hauptmenü
             elif current_menu_option == 4:

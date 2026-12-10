@@ -6,6 +6,7 @@ Pixelart-Assets für Vollbild-Hintergründe (Badger2040, 296x128, 1-Bit).
 - `bean_pack_296x128.bin` – Hintergrund für Bohnenpack-Benachrichtigung
 - `maintenance_296x128.bin` – Hintergrund für Wartungswarnung
 - `main_296x128.bin` – Hintergrund für den Hauptbildschirm
+- `learning_296x128.bin` – Hintergrund für den beanAI-Lernscreen
 - `sleep_296x128.bin` – Hintergrund für Sleep/Ruhemodus
 
 ## Quellen (PNG)
@@ -14,6 +15,7 @@ Pixelart-Assets für Vollbild-Hintergründe (Badger2040, 296x128, 1-Bit).
 - `Badger Screens Beans.png`
 - `Badger Screens Elektra.png`
 - `Badger Screen main.png`
+- `Badger Screens learning.png`
 - `Badger Screens Sleep.png`
 
 Die `.bin`-Dateien werden von `main.py` gestreamt und direkt pixelweise gerendert.

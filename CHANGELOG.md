@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.1.0 - 2026-12-10
+
+- beanAI-Lernen läuft höchstens einmal pro Datum: erster Nap rechnet, weitere Naps nutzen `learning_result.json`.
+- Neuer Tagescache `learning_result.json` für Prognose/MAE/Methode/Status; bei `Tag zurücksetzen` und bestätigtem `Datum ändern` wird der Cache invalidiert.
+- Neuer Trainingsverlauf `brain_log.csv` mit Trimming auf die letzten 120 Zeilen bei großen Dateien.
+- Nap-Ablauf erweitert: eigener Learning-Screen vor dem Rechnen, danach Wiederherstellung des Sleep-Screens vor `display.halt()`.
+- Sleep-Screen-Rendering in `draw_sleep_screen()` ausgelagert; Learning-Bitmap-Suche und Fallbacks ergänzt.
+- Neue Assets für Learning-Screen integriert (`images/pixelart/Badger Screens learning.png`, `images/pixelart/learning_296x128.bin`) und `ui_bitmaps.py` um `get_learning_bitmap_file()` erweitert.
+
 ## 4.0.3 - 2026-12-09
 
 - Fix: Hauptscreen zeigt "ANDERE" aus allen sonstigen Tagesgetränken korrekt an, auch nach Neustart.
