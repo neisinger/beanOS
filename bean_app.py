@@ -2642,6 +2642,7 @@ def get_learning_status(cache):
 
 def load_learning_result():
     if not file_exists(learning_result_file):
+        debug("learning_result: file missing")
         return None
 
     today = format_date(time.localtime(current_date))
@@ -2649,11 +2650,14 @@ def load_learning_result():
         with open(learning_result_file, "r") as f:
             data = json.load(f)
         if not isinstance(data, dict):
+            debug("learning_result: invalid JSON object")
             return None
         learned_for = data.get("learned_for")
         result = data.get("result")
         if learned_for != today or not isinstance(result, list):
+            debug("learning_result: mismatch learned_for=" + str(learned_for) + " today=" + str(today))
             return None
+        debug("learning_result: hit for " + today)
         return tuple(result)
     except Exception as e:
         debug("learning_result load failed: " + str(e))
@@ -2754,6 +2758,7 @@ def learn_once_per_day():
     # Dateibasierte Sperre: Nach display.halt() kann das Wakeup-Verhalten je nach
     # Gerät/Firmware variieren, daher darf der Tagesstatus nicht nur im RAM liegen.
     if load_learning_result() is not None:
+        debug("learn_once_per_day: skipped for today")
         return False
 
     try:
