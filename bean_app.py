@@ -1972,7 +1972,7 @@ def draw_learning_screen():
 
 
 def nap():
-    global menu_active, view_statistics_active, change_date_active, view_info_active, drink_menu_active, bean_pack_menu_active
+    global menu_active, view_statistics_active, change_date_active, view_info_active, drink_menu_active, bean_pack_menu_active, last_interaction_time
     debug("System will turn off in 5 seconds...")
     # Alle Menüs deaktivieren
     menu_active = False
@@ -2008,6 +2008,8 @@ def nap():
 
     debug("System woke up - blinking KAFFEE in Morse")
     blink_morse_text("KAFFEE")
+    # Sleep-Timer nach dem Wakeup zurücksetzen, damit nicht direkt erneut Nap auslöst.
+    last_interaction_time = time.time()
 
     # Nach dem Aufwachen Zähler aus Logdatei laden
     load_counters_from_log(log_file)
