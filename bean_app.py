@@ -736,6 +736,19 @@ def safe_write_file(path, content):
         debug(f"DEBUG: safe_write_file failed for {path}: {e}")
         return False
 
+
+def cleanup_backup_files():
+    try:
+        for name in uos.listdir():
+            if name.endswith(".bak") or name.endswith(".tmp"):
+                try:
+                    uos.remove(name)
+                except Exception:
+                    pass
+        invalidate_fs_cache()
+    except Exception as e:
+        debug("backup cleanup failed: " + str(e))
+
 # Maintenance warning cache
 maintenance_cache_key = None
 maintenance_cache_value = None
@@ -1899,6 +1912,7 @@ def draw_learning_screen():
 
     learning_bg_drawn = False
     learning_bg_file = get_learning_bitmap_file()
+    debug("learning bitmap file: " + str(learning_bg_file))
     if learning_bg_file:
         learning_bg_drawn = draw_bitmap_from_file(0, 0, learning_bg_file, WIDTH, HEIGHT)
     if not learning_bg_drawn:
@@ -1909,21 +1923,8 @@ def draw_learning_screen():
                 learning_bg_drawn = True
                 break
     if not learning_bg_drawn:
-        main_bg_drawn = False
-        main_bg_file = get_main_bitmap_file()
-        if main_bg_file:
-            main_bg_drawn = draw_bitmap_from_file(0, 0, main_bg_file, WIDTH, HEIGHT)
-        if not main_bg_drawn:
-            for fallback_file in get_main_bitmap_fallback_files():
-                if fallback_file == main_bg_file:
-                    continue
-                if path_exists(fallback_file) and draw_bitmap_from_file(0, 0, fallback_file, WIDTH, HEIGHT):
-                    main_bg_drawn = True
-                    break
-
-        if not main_bg_drawn:
-            display.set_pen(15)
-            display.clear()
+        display.set_pen(15)
+        display.clear()
 
     display.set_pen(0)
     display.rectangle(0, 0, WIDTH, 20)
@@ -1988,8 +1989,22 @@ def nap():
     for i in range(5, 0, -1):
         debug(f"{i}...")
         for _ in range(5):
+            for interrupt_button in (BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN):
+                if display.pressed(interrupt_button):
+                    led.value(0)
+                    debug("Nap countdown interrupted")
+                    last_interaction_time = time.time()
+                    update_display(True)
+                    return
             led.value(1)
             time.sleep(0.1)
+            for interrupt_button in (BUTTON_A, BUTTON_B, BUTTON_C, BUTTON_UP, BUTTON_DOWN):
+                if display.pressed(interrupt_button):
+                    led.value(0)
+                    debug("Nap countdown interrupted")
+                    last_interaction_time = time.time()
+                    update_display(True)
+                    return
             led.value(0)
             time.sleep(0.1)
 
@@ -4996,6 +5011,7 @@ gc.collect()
 if load_counters_from_log(log_file):
     save_counts()
 gc.collect()
+cleanup_backup_files()
 
 # Test function for ridge training with synthetic data
 def test_ridge_training_with_synthetic_data():
