@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.1.0
+Version: 4.1.1
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -598,11 +598,13 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.1.0"
+version = "4.1.1"
 
 # Debug logging (set to True for verbose serial output)
-DEBUG = False
-SLEEP_TIMEOUT_SECONDS = 20
+DEBUG_DEFAULT = False
+DEBUG = DEBUG_DEFAULT
+SLEEP_TIMEOUT_SECONDS_DEFAULT = 20
+SLEEP_TIMEOUT_SECONDS = SLEEP_TIMEOUT_SECONDS_DEFAULT
 NAP_SCREEN_ENABLED_DEFAULT = True
 NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
 LEARNING_SCREEN_TEXT_ENABLED = False
@@ -632,8 +634,10 @@ def mem_free_bytes():
 
 
 def load_runtime_config():
-    global NAP_SCREEN_ENABLED
+    global NAP_SCREEN_ENABLED, DEBUG, SLEEP_TIMEOUT_SECONDS
     NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
+    DEBUG = DEBUG_DEFAULT
+    SLEEP_TIMEOUT_SECONDS = SLEEP_TIMEOUT_SECONDS_DEFAULT
 
     config_path = "maintenance_config.json"
     if not file_exists(config_path):
@@ -656,6 +660,20 @@ def load_runtime_config():
             NAP_SCREEN_ENABLED = config_value
         else:
             print("Ungültiger Wert für nap_screen_enabled: true/false erwartet")
+
+    if "debug_enabled" in config:
+        config_value = config["debug_enabled"]
+        if isinstance(config_value, bool):
+            DEBUG = config_value
+        else:
+            print("Ungültiger Wert für debug_enabled: true/false erwartet")
+
+    if "sleep_timeout_seconds" in config:
+        config_value = config["sleep_timeout_seconds"]
+        if isinstance(config_value, int) and config_value >= 5:
+            SLEEP_TIMEOUT_SECONDS = config_value
+        else:
+            print("Ungültiger Wert für sleep_timeout_seconds: Ganzzahl >= 5 erwartet")
 
 # File system cache
 fs_cache_key = 0

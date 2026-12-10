@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.1 - 2026-12-10
+
+- Runtime-Flags in `maintenance_config.json` erweitert:
+  - `debug_enabled` zum Ein-/Ausschalten serieller Debug-Ausgaben
+  - `sleep_timeout_seconds` zur Konfiguration des Sleep/Nap-Timeouts (Ganzzahl, mindestens 5)
+- Laufzeit-Initialisierung aktualisiert: `DEBUG` und `SLEEP_TIMEOUT_SECONDS` werden bei jedem Config-Reload auf Defaults zurückgesetzt und dann aus der Konfiguration übernommen.
+- Dokumentation für Runtime-Flags in der README ergänzt.
+
 ## 4.1.0 - 2026-12-10
 
 - beanAI-Lernen läuft höchstens einmal pro Datum: erster Nap rechnet, weitere Naps nutzen `learning_result.json`.
