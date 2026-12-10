@@ -1973,15 +1973,13 @@ def draw_learning_screen():
     display.text(line_1, line_1_x, box_y + 20, scale=1)
     display.text(line_2, line_2_x, box_y + 34, scale=1)
 
-    if not learning_bg_drawn:
-        display.set_pen(0)
-        for i in range(3):
-            box_x = start_x + i * (box_width + box_spacing)
-            display.set_pen(0)
-            display.rectangle(box_x, box_y, box_width, 1)
-            display.rectangle(box_x, box_y + box_height - 1, box_width, 1)
-            display.rectangle(box_x, box_y, 1, box_height)
-            display.rectangle(box_x + box_width - 1, box_y, 1, box_height)
+    display.set_pen(0)
+    for i in range(3):
+        box_x = start_x + i * (box_width + box_spacing)
+        display.rectangle(box_x, box_y, box_width, 1)
+        display.rectangle(box_x, box_y + box_height - 1, box_width, 1)
+        display.rectangle(box_x, box_y, 1, box_height)
+        display.rectangle(box_x + box_width - 1, box_y, 1, box_height)
 
     if LEARNING_SCREEN_TEXT_ENABLED:
         box_x, box_y = 4, HEIGHT - 34
