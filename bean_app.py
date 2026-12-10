@@ -1950,35 +1950,37 @@ def draw_learning_screen():
         display.set_pen(15)
         display.clear()
 
-    display.set_pen(0)
-    display.rectangle(0, 0, WIDTH, 20)
-    display.set_pen(15)
-    display.text("beanOS", 10, 2)
-    date_str = format_date(time.localtime(current_date))
-    date_x = WIDTH - display.measure_text(date_str, 1) - 49
-    display.text(date_str, date_x, 2)
-
-    box_width = 90
-    box_height = 60
-    box_spacing = 8
-    start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
-    box_y = HEIGHT - box_height - 10
-
-    for i in range(3):
-        box_x = start_x + i * (box_width + box_spacing)
+    if not learning_bg_drawn:
         display.set_pen(0)
-        display.rectangle(box_x, box_y, box_width, box_height)
+        display.rectangle(0, 0, WIDTH, 20)
         display.set_pen(15)
-        display.rectangle(box_x + 1, box_y + 1, box_width - 2, box_height - 2)
+        display.text("beanOS", 10, 2)
+        date_str = format_date(time.localtime(current_date))
+        date_x = WIDTH - display.measure_text(date_str, 1) - 49
+        display.text(date_str, date_x, 2)
 
-    middle_x = start_x + box_width + box_spacing
-    display.set_pen(0)
-    line_1 = "beanAI lernt"
-    line_2 = "gerade"
-    line_1_x = middle_x + (box_width - display.measure_text(line_1, 1)) // 2
-    line_2_x = middle_x + (box_width - display.measure_text(line_2, 1)) // 2
-    display.text(line_1, line_1_x, box_y + 20, scale=1)
-    display.text(line_2, line_2_x, box_y + 34, scale=1)
+        box_width = 90
+        box_height = 60
+        box_spacing = 8
+        start_x = (WIDTH - (3 * box_width + 2 * box_spacing)) // 2
+        box_y = HEIGHT - box_height - 10
+
+        for i in range(3):
+            box_x = start_x + i * (box_width + box_spacing)
+            display.set_pen(0)
+            display.rectangle(box_x, box_y, box_width, 1)
+            display.rectangle(box_x, box_y + box_height - 1, box_width, 1)
+            display.rectangle(box_x, box_y, 1, box_height)
+            display.rectangle(box_x + box_width - 1, box_y, 1, box_height)
+
+        middle_x = start_x + box_width + box_spacing
+        display.set_pen(0)
+        line_1 = "beanAI lernt"
+        line_2 = "gerade"
+        line_1_x = middle_x + (box_width - display.measure_text(line_1, 1)) // 2
+        line_2_x = middle_x + (box_width - display.measure_text(line_2, 1)) // 2
+        display.text(line_1, line_1_x, box_y + 20, scale=1)
+        display.text(line_2, line_2_x, box_y + 34, scale=1)
 
     if LEARNING_SCREEN_TEXT_ENABLED:
         box_x, box_y = 4, HEIGHT - 34
