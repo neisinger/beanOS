@@ -608,10 +608,16 @@ SLEEP_TIMEOUT_SECONDS = SLEEP_TIMEOUT_SECONDS_DEFAULT
 NAP_SCREEN_ENABLED_DEFAULT = True
 NAP_SCREEN_ENABLED = NAP_SCREEN_ENABLED_DEFAULT
 LEARNING_SCREEN_TEXT_ENABLED = False
+DEBUG_LOG_FILE = "beanos_debug.log"
 
 def debug(msg):
     if DEBUG:
         print(msg)
+        try:
+            with open(DEBUG_LOG_FILE, "a") as log_file:
+                log_file.write(str(msg) + "\n")
+        except Exception:
+            pass
 
 
 def ticks_ms_now():
@@ -674,6 +680,8 @@ def load_runtime_config():
             SLEEP_TIMEOUT_SECONDS = config_value
         else:
             print("Ungültiger Wert für sleep_timeout_seconds: Ganzzahl >= 5 erwartet")
+
+    debug("debug log enabled")
 
 # File system cache
 fs_cache_key = 0
@@ -1912,6 +1920,11 @@ def draw_learning_screen():
 
     learning_bg_drawn = False
     learning_bg_file = get_learning_bitmap_file()
+    if learning_bg_file is None:
+        for direct_file in get_learning_bitmap_fallback_files():
+            if path_exists(direct_file):
+                learning_bg_file = direct_file
+                break
     debug("learning bitmap file: " + str(learning_bg_file))
     if learning_bg_file:
         learning_bg_drawn = draw_bitmap_from_file(0, 0, learning_bg_file, WIDTH, HEIGHT)
