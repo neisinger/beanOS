@@ -4563,9 +4563,10 @@ def load_counters_from_log(log_file):
     espresso_count = 0
     cappuccino_count = 0
     drink_counts = [0] * len(drink_menu_options)
+    found_today = False
 
     if not file_exists(log_file):
-        return
+        return False
 
     today = format_date(time.localtime(current_date))
     try:
@@ -4577,13 +4578,16 @@ def load_counters_from_log(log_file):
                     continue
                 espresso_count = int(parts[1]) if parts[1].isdigit() else 0
                 cappuccino_count = int(parts[2]) if parts[2].isdigit() else 0
+                found_today = True
                 drink_counts = [0] * len(drink_menu_options)
                 for i in range(len(drink_counts)):
                     column = i + 3
                     if column < len(parts) and parts[column].isdigit():
                         drink_counts[i] = int(parts[column])
+                break
     except Exception as e:
         debug(f"DEBUG: Failed to load today's counters: {e}")
+    return found_today
 
 def button_pressed(pin):
     global espresso_count, cappuccino_count, current_date, button_press_count, menu_active, current_menu_option, change_date_active, view_statistics_active, view_beanai_active, view_info_active, battery_reminder_active, drink_menu_active, current_drink_menu_option, drink_counts, battery_reminder_count, temp_date, last_interaction_time, maintenance_warning_hidden, maintenance_warning_tasks, view_maintenance_history_active, view_achievements_active, notification_active, notification_data, achievement_selected, statistics_page, beanai_page, daily_achievement_unlocked, bean_pack_menu_active, bean_pack_size_index, bean_pack_notification_start_time, achievement_notification_start_time, bean_pack_count, statistics_window, statistics_refresh_count, statistics_cache_key, statistics_cache
@@ -4981,10 +4985,10 @@ if len(count_values) > 3:
 button_press_count, temp_date, refresh_count = 0, current_date, 0
 
 gc.collect()
-# Ältere current_counts-Dateien enthalten noch keine Sonstige-Zähler.
-# Nur dann einmal aus der heutigen Logzeile migrieren.
-if len(count_values) < 3 + len(drink_counts):
-    load_counters_from_log(log_file)
+# Bei einem Update niemals fremde Tageszahlen aus current_counts.txt übernehmen.
+# Ist für das aktuelle Datum eine Tageszeile vorhanden, hat diese Vorrang.
+# Nur wenn heute noch keine Zeile existiert, bleiben die Werte aus current_counts.txt erhalten.
+if load_counters_from_log(log_file):
     save_counts()
 gc.collect()
 
