@@ -8,7 +8,7 @@
 ██████╔╝███████╗██║  ██║██║ ╚████║╚██████╔╝███████║
 ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
 
-        CONSUMPTION OS // BADGER2040 // NODE 04.1.1
+        CONSUMPTION OS // BADGER2040 // NODE 04.1.2
 ```
 
 **Lokales Kaffee-Tracking. Wartungssignale. Mustererkennung.**
@@ -92,11 +92,11 @@
 ```text
 main.py
 bean_app.mpy
-ui_bitmaps.py
-icon_bitmaps.py
+ui_bitmaps.mpy
+icon_bitmaps.mpy
 ```
 
-`bean_app.py` ist die Quellfassung. Auf dem Gerät läuft das vorkompilierte `bean_app.mpy`.
+`main.py` bleibt als Start-Loader auf dem Gerät. Die Kernmodule laufen vorkompiliert als `.mpy`.
 
 ### 02 // MOUNT DAS ARCHIV
 
@@ -230,11 +230,11 @@ Neue oder unvollständige Packungen werden als offene Prognose gekennzeichnet.
 
 ## ◈ beanAI
 
-> `LOCAL PREDICTION CORE v4.1.1 / NO CLOUD / NO TELEMETRY / LEARN & PERSIST`
+> `LOCAL PREDICTION CORE v4.1.2 / NO CLOUD / NO TELEMETRY / LEARN & PERSIST`
 
 beanAI ist ein lokal lernendes Mehrmodell auf dem Badger2040. Es trainiert Ridge-Regression direkt auf dem Gerät und speichert Gewichte persistent in `brain.json`.
 
-### Lernmodelle (v4.1.1)
+### Lernmodelle (v4.1.2)
 
 #### Stage 1: Base Forecast
 Basis-Vorhersage mittels Wochentagsmuster (7-Tage-Profil):
@@ -242,7 +242,7 @@ Basis-Vorhersage mittels Wochentagsmuster (7-Tage-Profil):
 - Fallback wenn noch nicht genug Daten
 - Gewichte: Espresso 8g, Cappuccino 16g, Andere 10g
 
-#### Stage 2: Ridge Regression (v4.1.1)
+#### Stage 2: Ridge Regression (v4.1.2)
 Automatisches Lernen von Trinkmustern:
 
 | SIGNAL | ERKLÄRUNG |
@@ -267,7 +267,7 @@ Sobald alle Bedingungen erfüllt sind:
 - Gewichte werden in `brain.json` gespeichert
 - Beim nächsten beanAI/Prognose-Aufruf werden Gewichte geladen
 
-### Lernen im Nap (ab v4.1.1)
+### Lernen im Nap (ab v4.1.2)
 
 - Das teure Backtesting läuft höchstens **einmal pro Kalendertag** im ersten Nap.
 - Das Ergebnis wird in `learning_result.json` gespeichert und von beanAI/Bohnenansichten wiederverwendet.
@@ -282,7 +282,7 @@ Einfache Schätzung           (Standard für neue Geräte)
 Zu wenig Daten               (weder Ridge noch Basis verfügbar)
 ```
 
-#### Stage 3: Packungsdauer-Prognose (v4.1.1)
+#### Stage 3: Packungsdauer-Prognose (v4.1.2)
 Vorhersage der Bohnenpackungs-Restdauer mit automatischer Kalibrierung:
 
 - **k-Faktor**: Median der letzten 3–5 gültigen Packungen (0,5–2,0 begrenzt)
@@ -291,7 +291,7 @@ Vorhersage der Bohnenpackungs-Restdauer mit automatischer Kalibrierung:
 - **Backtest**: 50% und 75% Packungsdauer mit damaligen Daten
 - **Kalibrierungsstatus**: "Lokal kalibriert" nur mit ≥3 Packungen UND ≥10% MAE-Verbesserung
 
-### Brain Persistence (v4.1.1)
+### Brain Persistence (v4.1.2)
 
 Trainierte Gewichte werden persistent gespeichert:
 
@@ -315,7 +315,7 @@ Trainierte Gewichte werden persistent gespeichert:
 
 Die Gewichte bleiben über Neustarts erhalten und beeinflussen Vorhersagen ab der nächsten Berechnung.
 
-### Vorhersageausgabe (v4.1.1)
+### Vorhersageausgabe (v4.1.2)
 
 **Seite 1–2: Getränke & Bohnen**
 - Verbrauch (heute + abgeschlossene Tage)
@@ -340,7 +340,7 @@ MODELL: Ridge (23/42)
 MAE: 1,2 Tage (18 Vergleichstage)
 ```
 
-### Datenbasis (v4.1.1)
+### Datenbasis (v4.1.2)
 
 Konkrete Metriken statt abstrakter Level:
 
@@ -386,7 +386,7 @@ In `maintenance_config.json` können folgende Top-Level-Felder (zusätzlich zu `
 
 Hinweis: Der beanAI-Lernscreen (`beanAI lernt ...` oder Learning-Bitmap) wird beim ersten Nap des Tages trotzdem kurz gezeigt, falls ein Tages-Lernlauf nötig ist.
 
-### Brain.json (v4.1.1)
+### Brain.json (v4.1.2)
 
 Die `brain.json` Datei speichert trainierte Machine-Learning-Gewichte persistent:
 
@@ -510,6 +510,8 @@ Der Bootstrap bleibt klein. Die Anwendung wird als vorkompiliertes MicroPython-M
 
 ```bash
 mpy-cross -O2 -o bean_app.mpy bean_app.py
+mpy-cross -O2 -o ui_bitmaps.mpy ui_bitmaps.py
+mpy-cross -O2 -o icon_bitmaps.mpy icon_bitmaps.py
 ```
 
 ### Syntax prüfen
@@ -528,7 +530,9 @@ python3 -m py_compile main.py bean_app.py tools/render_screens.py
 | `bean_app.py` | vollständige Anwendung |
 | `bean_app.mpy` | vorkompiliertes Gerätetarget |
 | `ui_bitmaps.py` | Bitmap-Pfadverwaltung |
+| `ui_bitmaps.mpy` | vorkompiliertes Bitmap-Modul |
 | `icon_bitmaps.py` | Achievement-Icons |
+| `icon_bitmaps.mpy` | vorkompiliertes Icon-Modul |
 | `tools/render_screens.py` | README-Screengenerator |
 
 ### Neue Statistikseite
@@ -619,6 +623,6 @@ LEARN THE SIGNAL
 MAINTAIN THE MACHINE
 ```
 
-**END OF FIELD MANUAL // beanOS NODE 04.1.1**
+**END OF FIELD MANUAL // beanOS NODE 04.1.2**
 
 </div>

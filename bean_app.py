@@ -29,7 +29,7 @@ Maintenance defaults are embedded in this file and can be overridden via mainten
 
 Author: Joao Neisinger
 License: GNU GPLv3
-Version: 4.1.1
+Version: 4.1.2
 Repository: https://github.com/neisinger/beanOS
 
 This code must not be used by fascists! No code for the AfD or Musk or Trump!
@@ -598,7 +598,7 @@ menu_options = ["Bohnen", "Statistik-Matrix", "beanAI", "Tag zurücksetzen", "Da
 current_menu_option, menu_active, change_date_active, view_statistics_active, view_beanai_active, view_info_active, view_maintenance_history_active, view_achievements_active, bean_pack_menu_active = 0, False, False, False, False, False, False, False, False
 
 # Application version - update for each release
-version = "4.1.1"
+version = "4.1.2"
 
 # Debug logging (set to True for verbose serial output)
 DEBUG_DEFAULT = False

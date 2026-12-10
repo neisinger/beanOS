@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.2 - 2026-12-10
+
+- Release-Artefakte auf `.mpy` aktualisiert und neu kompiliert:
+  - `bean_app.mpy`
+  - `ui_bitmaps.mpy`
+  - `icon_bitmaps.mpy`
+- Deployment-Hinweis für Gerätebetrieb mit kompilierten Modulen: `main.py` als Start-Loader beibehalten, Kernmodule als `.mpy` verwenden.
+
 ## 4.1.1 - 2026-12-10
 
 - Runtime-Flags in `maintenance_config.json` erweitert:
